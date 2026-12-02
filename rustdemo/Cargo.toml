@@ -10,5 +10,8 @@ name = "rustdemo"
 [profile]
 release = { panic = "abort" }
 
+[features]
+trace-drop = []
+
 [dependencies]
 jni = "0.22"
