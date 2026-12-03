@@ -65,30 +65,40 @@ public class TimeTypeTasker implements Runnable {
     public void addDateTime(LocalDateTime time, EnumSet<TimeType> timeTypes) {
         var curr = TimeType.min15.truncatedTo(time);
         var next = TimeType.min15.addTo(curr);
-        if (!timeTypes.contains(TimeType.min15)) {
+        if (timeTypes.contains(TimeType.min15)) {
+            merge(curr, TimeType.min15);
+        }
+        if (next.getMinute() > 0) {
             return;
         }
-        merge(curr, TimeType.min15);
-        if (!timeTypes.contains(TimeType.hour) || next.getMinute() > 0) {
+        // 每小时第45分钟
+        if (timeTypes.contains(TimeType.hour)) {
+            merge(curr, TimeType.hour);
+        }
+        if (next.getHour() > 0) {
             return;
         }
-        merge(curr, TimeType.hour);
-        if (!timeTypes.contains(TimeType.day) || next.getHour() > 0) {
+        // 每天第23小时45分钟
+        if (timeTypes.contains(TimeType.day)) {
+            merge(curr, TimeType.day);
+        }
+        if (next.getDayOfMonth() > 1) {
             return;
         }
-        merge(curr, TimeType.day);
-        if (!timeTypes.contains(TimeType.month) || next.getDayOfMonth() > 1) {
-            return;
+        // 每月最后一天23小时45分钟
+        if (timeTypes.contains(TimeType.month)) {
+            merge(curr, TimeType.month);
         }
-        merge(curr, TimeType.month);
-        if (!timeTypes.contains(TimeType.year)) {
-            return;
+        // 每月最后一天23小时45分钟 重算每年数据
+        if (timeTypes.contains(TimeType.year)) {
+            merge(curr, TimeType.year);
         }
-        merge(curr, TimeType.year);
     }
 
     public void start() {
         if (running) {
+            // 设计上不处理丢失唤醒：run() 判空之后、finally 里把 running 置回 false 之前新增的任务，
+            // 会被这里的守卫挡掉，由周期任务在下一轮重新触发补跑。属有意为之，不是缺陷。
             return;
         }
         synchronized (this) {
@@ -132,13 +142,18 @@ public class TimeTypeTasker implements Runnable {
                     throw e;
                 } catch (Exception e) {
                     log.error("公式计算 {}：未处理的错误，重新入队", name, e);
-                    calcTime.put(date, set);
+                    // 用 merge 合并同一时间桶上并发新增的粒度，避免 put 直接覆盖导致丢任务
+                    calcTime.merge(date, set, (oldSet, retrySet) -> {
+                        oldSet.addAll(retrySet);
+                        return oldSet;
+                    });
                 }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             log.warn("公式计算 {}：线程中断", name);
         } finally {
+            // 同样不在这里补一次唤醒：本轮漏掉的待算任务留给周期任务下一轮补跑
             running = false;
             log.info("公式计算 {}：结束", name);
         }
