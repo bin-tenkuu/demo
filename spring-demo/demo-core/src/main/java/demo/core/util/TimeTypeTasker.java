@@ -5,7 +5,6 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.ToString;
 import lombok.extern.slf4j.Slf4j;
-import org.jetbrains.annotations.Contract;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -30,6 +29,10 @@ public class TimeTypeTasker implements Runnable {
 
     static {
         USED_SET.addAll(Arrays.asList(USED));
+    }
+
+    public static EnumSet<TimeType> noneSet() {
+        return NONE_SET.clone();
     }
 
     public static EnumSet<TimeType> usedSet() {
@@ -60,6 +63,10 @@ public class TimeTypeTasker implements Runnable {
             set.add(timeType);
             return set;
         });
+    }
+
+    public void addDateTime(LocalDateTime time) {
+        addDateTime(time, usedSet());
     }
 
     public void addDateTime(LocalDateTime time, EnumSet<TimeType> timeTypes) {
@@ -211,23 +218,6 @@ public class TimeTypeTasker implements Runnable {
     public interface Task {
         /// 虽然可以抛出任意异常，但除中断异常以外，其他异常都会导致该方法以相同参数重新运行
         void calc(LocalDateTime start, TimeType to) throws Exception;
-    }
-
-    @Contract(pure = true)
-    public static Task sleep(long millis) {
-        return (start, to) -> {
-            if (to == TimeType.min15) {
-                System.out.printf("time = %s, to = %s\n", start, to);
-            } else {
-                TimeType from = getFrom(to);
-                if (from == null) {
-                    return;
-                }
-                var end = getEnd(start, to, from);
-                System.out.printf("time = %s ~ %s, from = %s, to = %s\n", start, end, from, to);
-            }
-            Thread.sleep(millis);
-        };
     }
 
     @Getter
