@@ -3,8 +3,10 @@ package demo.core.util;
 import demo.core.enums.TimeType;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.ToString;
 import lombok.extern.slf4j.Slf4j;
+import org.jetbrains.annotations.NotNull;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -39,17 +41,22 @@ public class TimeTypeTasker implements Runnable {
         return USED_SET.clone();
     }
 
-    private final ConcurrentSkipListMap<LocalDateTime, EnumSet<TimeType>> calcTime = new ConcurrentSkipListMap<>();
+    private final ConcurrentSkipListMap<LocalDateTime, Context> calcTime = new ConcurrentSkipListMap<>();
     private final AverageTracker averageTracker = new AverageTracker();
     private final String name;
     private final Task task;
 
+    @Getter
+    @Setter
+    private int retryTimes = 10;
     private volatile boolean running = false;
 
+    /// 清除当前计算队列，下一轮计算将会在计算结束后再次进入队列，可能需要调用2次
     public void clear() {
         calcTime.clear();
     }
 
+    /// 只读取当前计算时间并返回估算结构，不考虑多线程问题
     public List<CalcTimeView> getCalcTime() {
         return getCalcTime(calcTime.keySet(), averageTracker);
     }
@@ -58,10 +65,19 @@ public class TimeTypeTasker implements Runnable {
         var dateTime = timeType.truncatedTo(time);
         calcTime.compute(dateTime, (k, set) -> {
             if (set == null) {
-                set = NONE_SET.clone();
+                set = new Context(k);
             }
             set.add(timeType);
             return set;
+        });
+    }
+
+    private void merge(Context context) {
+        // 用 merge 合并同一时间桶上并发新增的粒度，避免 put 直接覆盖导致丢任务
+        calcTime.merge(context.dateTime, context, (old, value) -> {
+            old.addAll(value);
+            old.retryTimes += value.retryTimes;
+            return old;
         });
     }
 
@@ -96,7 +112,7 @@ public class TimeTypeTasker implements Runnable {
         if (timeTypes.contains(TimeType.month)) {
             merge(curr, TimeType.month);
         }
-        // 每月最后一天23小时45分钟 重算每年数据
+        // 每月最后一天23小时45分钟 每年计算12次
         if (timeTypes.contains(TimeType.year)) {
             merge(curr, TimeType.year);
         }
@@ -124,6 +140,7 @@ public class TimeTypeTasker implements Runnable {
 
     public void run() {
         log.info("公式计算 {}：启动", name);
+        var nextRound = new ArrayList<Context>();
         try {
             while (!calcTime.isEmpty()) {
                 var entry = calcTime.pollLastEntry();
@@ -132,37 +149,54 @@ public class TimeTypeTasker implements Runnable {
                     continue;
                 }
                 var date = entry.getKey();
-                var set = entry.getValue();
-                try {
-                    var start = System.currentTimeMillis();
-                    for (var type : USED) {
-                        if (set.contains(type)) {
-                            task.calc(date, type);
-                            set.remove(type);
+                var context = entry.getValue();
+                var start = System.currentTimeMillis();
+                for (var type : USED) {
+                    context.reset();
+                    if (context.contains(type)) {
+                        try {
+                            task.calc(date, type, context);
+                        } catch (InterruptedException e) {
+                            merge(context);
+                            throw e;
+                        } catch (Exception e) {
+                            log.error("公式计算 {}：未处理的错误，重新入队", name, e);
+                            context.retry();
                         }
+                        if (context.result == Context.FINAL) {
+                            context.retryTimes = 0;
+                            context.remove(type);
+                            continue;
+                        }
+                        context.retryTimes++;
+                        if (context.retryTimes >= retryTimes) {
+                            // 细粒度失败时默认粗粒度也失败
+                            log.warn("公式计算 {}：重试达到 {} 次，datetime:{} type:{}", name, retryTimes, date, type);
+                            break;
+                        }
+                        if (context.result == Context.RETRY) {
+                            // 所有重试全部排到下一轮计算
+                            nextRound.add(context);
+                        }
+                        break;
                     }
-                    var duration = System.currentTimeMillis() - start;
-                    averageTracker.addDuration(duration);
-                    log.info("公式计算 {}：计算耗时：{} ms, 平均耗时：{}ms",
-                            name, duration, (int) averageTracker.getAverage());
-                } catch (InterruptedException e) {
-                    throw e;
-                } catch (Exception e) {
-                    log.error("公式计算 {}：未处理的错误，重新入队", name, e);
-                    // 用 merge 合并同一时间桶上并发新增的粒度，避免 put 直接覆盖导致丢任务
-                    calcTime.merge(date, set, (oldSet, retrySet) -> {
-                        oldSet.addAll(retrySet);
-                        return oldSet;
-                    });
                 }
+                var duration = System.currentTimeMillis() - start;
+                averageTracker.addDuration(duration);
+                log.info("公式计算 {}：计算耗时：{} ms, 平均耗时：{}ms",
+                        name, duration, (int) averageTracker.getAverage());
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             log.warn("公式计算 {}：线程中断", name);
         } finally {
-            // 同样不在这里补一次唤醒：本轮漏掉的待算任务留给周期任务下一轮补跑
+            // 不在这里补一次唤醒：本轮漏掉的待算任务留给周期任务下一轮补跑
             running = false;
-            log.info("公式计算 {}：结束", name);
+            log.info("公式计算 {}：结束, nextRound.size: {}", name, nextRound.size());
+            for (var afterAll : nextRound) {
+                merge(afterAll);
+            }
+            nextRound.clear();
         }
     }
 
@@ -216,8 +250,7 @@ public class TimeTypeTasker implements Runnable {
 
     @FunctionalInterface
     public interface Task {
-        /// 虽然可以抛出任意异常，但除中断异常以外，其他异常都会导致该方法以相同参数重新运行
-        void calc(LocalDateTime start, TimeType to) throws Exception;
+        void calc(LocalDateTime start, TimeType to, Context context) throws InterruptedException;
     }
 
     @Getter
@@ -229,5 +262,45 @@ public class TimeTypeTasker implements Runnable {
         private final LocalDateTime end;
         /// 预计耗时，使用 averageTracker 乘具体数量
         private final Duration calcTime;
+    }
+
+    public static class Context {
+        /// 结束（默认）
+        public static final byte FINAL = 0;
+        /// 重试
+        public static final byte RETRY = 1;
+
+        private final LocalDateTime dateTime;
+        private final EnumSet<TimeType> typeSet = noneSet();
+        private byte result = FINAL;
+        private int retryTimes = 0;
+
+        public Context(LocalDateTime dateTime) {
+            this.dateTime = dateTime;
+        }
+
+        public void add(TimeType timeType) {
+            typeSet.add(timeType);
+        }
+
+        public boolean contains(TimeType o) {
+            return typeSet.contains(o);
+        }
+
+        public void remove(TimeType o) {
+            typeSet.remove(o);
+        }
+
+        public void addAll(@NotNull Context c) {
+            typeSet.addAll(c.typeSet);
+        }
+
+        public void reset() {
+            result = FINAL;
+        }
+
+        public void retry() {
+            result = RETRY;
+        }
     }
 }

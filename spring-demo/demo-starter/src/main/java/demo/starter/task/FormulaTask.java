@@ -23,10 +23,11 @@ public class FormulaTask implements TimeTypeTasker.Task, InitializingBean {
     @Override
     public void afterPropertiesSet() {
         instance = new TimeTypeTasker("FormulaTask", this);
+        instance.setRetryTimes(5);
     }
 
     @Override
-    public void calc(LocalDateTime start, TimeType to) throws Exception {
+    public void calc(LocalDateTime start, TimeType to, TimeTypeTasker.Context context) throws InterruptedException {
         if (to == TimeType.min15) {
             System.out.printf("time = %s, to = %s\n", start, to);
         } else {
