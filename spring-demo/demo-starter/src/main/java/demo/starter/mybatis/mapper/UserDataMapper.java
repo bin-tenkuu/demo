@@ -1,7 +1,7 @@
-package demo.starter.mapper;
+package demo.starter.mybatis.mapper;
 
 import demo.core.autoconfigure.mybatis.TimeBaseMapper;
-import demo.starter.entity.UserData;
+import demo.starter.mybatis.entity.UserData;
 import org.apache.ibatis.annotations.Mapper;
 
 /**

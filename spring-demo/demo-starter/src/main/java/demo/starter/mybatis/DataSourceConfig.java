@@ -1,4 +1,4 @@
-package demo.starter.config;
+package demo.starter.mybatis;
 
 import com.baomidou.mybatisplus.autoconfigure.MybatisPlusProperties;
 import demo.core.autoconfigure.MybatisUtil;
@@ -21,7 +21,7 @@ import javax.sql.DataSource;
 @Configuration
 @RequiredArgsConstructor
 @EnableConfigurationProperties({MybatisPlusProperties.class})
-@MapperScan(basePackages = "demo.starter.mapper", sqlSessionTemplateRef = "sqlSessionTemplate")
+@MapperScan(basePackages = "demo.starter.mybatis.mapper", sqlSessionTemplateRef = "sqlSessionTemplate")
 public class DataSourceConfig {
     private final MybatisUtil mybatisUtil;
 
@@ -30,7 +30,7 @@ public class DataSourceConfig {
         var sessionFactory = mybatisUtil.sqlSessionFactoryBean(dataSource);
         sessionFactory.setPlugins(mybatisUtil.interceptor(
         ));
-        mybatisUtil.modify(sessionFactory, new String[]{"classpath*:/mapper/*.xml"});
+        mybatisUtil.modify(sessionFactory, new String[]{"classpath*:/mybatis/*.xml"});
         return sessionFactory.getObject();
     }
 

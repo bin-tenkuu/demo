@@ -1,7 +1,7 @@
-package demo.starter.mapper;
+package demo.starter.mybatis.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import demo.starter.entity.User;
+import demo.starter.mybatis.entity.User;
 import org.apache.ibatis.annotations.Mapper;
 
 /**

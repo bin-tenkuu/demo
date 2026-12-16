@@ -1,4 +1,4 @@
-package demo.starter.entity;
+package demo.starter.mybatis.entity;
 
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;

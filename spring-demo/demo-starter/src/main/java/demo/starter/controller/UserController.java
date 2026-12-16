@@ -2,10 +2,10 @@ package demo.starter.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper;
-import demo.starter.entity.User;
-import demo.starter.entity.UserData;
-import demo.starter.mapper.UserDataMapper;
-import demo.starter.mapper.UserMapper;
+import demo.starter.mybatis.entity.User;
+import demo.starter.mybatis.entity.UserData;
+import demo.starter.mybatis.mapper.UserDataMapper;
+import demo.starter.mybatis.mapper.UserMapper;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.InitializingBean;

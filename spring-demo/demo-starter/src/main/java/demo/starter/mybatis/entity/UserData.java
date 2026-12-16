@@ -1,4 +1,4 @@
-package demo.starter.entity;
+package demo.starter.mybatis.entity;
 
 import demo.core.autoconfigure.mybatis.TimeBase;
 import lombok.Getter;

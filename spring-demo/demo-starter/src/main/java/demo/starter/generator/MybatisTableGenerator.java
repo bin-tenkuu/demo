@@ -3,7 +3,7 @@ package demo.starter.generator;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import demo.starter.entity.User;
+import demo.starter.mybatis.entity.User;
 import lombok.AllArgsConstructor;
 
 import java.lang.reflect.Field;
