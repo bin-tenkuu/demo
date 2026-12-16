@@ -10,3 +10,5 @@ application-datasource.yml
 *.iml
 *.ipr
 logs
+
+.vscode

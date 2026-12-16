@@ -1,7 +1,7 @@
 package demo.starter.mybatis.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import demo.starter.mybatis.entity.MeasDefine;
+import demo.starter.mybatis.entity.DefineFormula;
 import org.apache.ibatis.annotations.Mapper;
 
 /**
@@ -9,6 +9,6 @@ import org.apache.ibatis.annotations.Mapper;
  * @since 2026/12/16
  */
 @Mapper
-public interface MeasDefineMapper extends BaseMapper<MeasDefine> {
+public interface DefineFormulaMapper extends BaseMapper<DefineFormula> {
 
 }

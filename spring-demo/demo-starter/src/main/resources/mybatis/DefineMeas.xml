@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="demo.starter.mybatis.mapper.DefineMeasMapper">
+    <sql id="Base_Column_List">
+        meas_key, time_type, name, table_no, column_no, raw_key,
+        history_table_name, history_value_name, history_quality_name,
+        history_time_name, history_id_name,other_meas
+    </sql>
+
+    <insert id="insert">
+        insert into define_meas (
+            meas_key, time_type, name, table_no, column_no, raw_key,
+            history_table_name, history_value_name, history_quality_name,
+            history_time_name, history_id_name, other_meas)
+        values (
+            #{measKey}, #{timeType}, #{name}, #{tableNo}, #{columnNo}, #{rawKey},
+            #{historyTableName}, #{historyValueName}, #{historyQualityName},
+            #{historyTimeName}, #{historyIdName}, #{otherMeas})
+    </insert>
+
+    <delete id="deleteById">
+        delete
+        from define_meas
+        where meas_key = #{measKey}
+    </delete>
+
+    <delete id="deleteByIdAndType">
+        delete
+        from define_meas
+        where meas_key = #{measKey}
+          and time_type = #{timeType}
+    </delete>
+
+    <update id="updateById">
+        update define_meas
+        set name = #{name},
+            table_no = #{tableNo},
+            column_no = #{columnNo},
+            raw_key = #{rawKey},
+            other_meas = #{otherMeas},
+            history_table_name = #{historyTableName},
+            history_value_name = #{historyValueName},
+            history_quality_name = #{historyQualityName},
+            history_time_name = #{historyTimeName},
+            history_id_name = #{historyIdName}
+        where meas_key = #{measKey}
+    </update>
+
+    <update id="updateByIdAndType">
+        update define_meas
+        set name = #{name},
+            table_no = #{tableNo},
+            column_no = #{columnNo},
+            raw_key = #{rawKey},
+            other_meas = #{otherMeas},
+            history_table_name = #{historyTableName},
+            history_value_name = #{historyValueName},
+            history_quality_name = #{historyQualityName},
+            history_time_name = #{historyTimeName},
+            history_id_name = #{historyIdName}
+        where meas_key = #{measKey}
+          and time_type = #{timeType}
+    </update>
+
+    <select id="selectPage" resultType="demo.starter.mybatis.entity.DefineMeas">
+        select
+        <include refid="Base_Column_List"/>
+        from define_meas
+        ${ew.customSqlSegment}
+    </select>
+
+    <select id="selectByIdAndType" resultType="demo.starter.mybatis.entity.DefineMeas">
+        select
+        <include refid="Base_Column_List"/>
+        from define_meas
+        where meas_key = #{measKey}
+          and time_type = #{timeType}
+    </select>
+
+    <select id="selectByTableAndType" resultType="demo.starter.mybatis.entity.DefineMeas">
+        select
+        <include refid="Base_Column_List"/>
+        from define_meas
+        where table_no = #{tableNo}
+          and column_no = #{columnNo}
+          and time_type = #{timeType}
+    </select>
+
+    <select id="listTimedMeasValueSql" resultType="demo.starter.mybatis.entity.TimedMeasValue">
+        select ${column}<!--@sql *-->
+        from ${table} <!--@sql define_meas -->
+        ${ew.customSqlSegment}
+    </select>
+
+    <insert id="insertTimedMeasValueSql">
+        insert into ${define.historyTableName} <!--@sql history_table -->
+        (
+        ${define.historyTimeName}<!--@sql ts-->
+        <if test="define.historyIdName != null">
+            ,${define.historyIdName}<!--@sql v_00-->
+        </if>
+    ) values (
+        #{time}
+        <if test="define.historyIdName != null">
+            ,#{id}
+        </if>
+        ) on conflict DO NOTHING
+    </insert>
+
+    <update id="updateTimedMeasValueSql">
+        update ${define.historyTableName} <!--@sql history_table -->
+        set ${define.historyValueName}<!--@sql v_00--> = #{value}
+        <if test="define.historyQualityName != null">
+            ,${define.historyQualityName} <!--@sql q_00-->=#{quality}
+        </if>
+        where ${define.historyTimeName}<!--@sql ts--> = #{time}
+        <if test="define.historyIdName != null">
+            and ${define.historyIdName}<!--@sql v_00--> = #{id}
+        </if>
+    </update>
+
+    <select id="listMeasKey" resultType="java.lang.String">
+        select distinct meas_key
+        from define_meas
+        where other_meas = 0
+        <if test="filter">
+            except select distinct out_key
+            from define_formula_arg
+        </if>
+    </select>
+</mapper>
