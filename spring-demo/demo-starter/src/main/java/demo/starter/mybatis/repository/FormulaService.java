@@ -377,8 +377,22 @@ public class FormulaService implements InitializingBean {
             return 0;
         });
         LuaUtil.set(L, "timeType", timeType.name());
-        var map = new HashMap<String, JFunction>();
-        LuaUtil.set(L, "double", map);
+        LuaUtil.set(L, "datetime", time.toString());
+        LuaUtil.set(L, "date", Map.of(
+                "year", time.getYear(),
+                "month", time.getMonthValue(),
+                "day", time.getDayOfMonth()
+        ));
+        LuaUtil.set(L, "time", Map.of(
+                "hour", time.getHour(),
+                "minute", time.getMinute(),
+                "second", time.getSecond()
+        ));
+
+
+        // var map = new HashMap<String, Object>();
+        // map = new HashMap<>();
+        // LuaUtil.set(L, "double", map);
         LuaUtil.set(L, "getData", (JFunction) l -> {
             var measKey = l.get().toString();
             var define = findDefine(measKey, timeType);
