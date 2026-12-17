@@ -44,28 +44,29 @@ public class DefineFormulaArg {
     private String inKey9;
 
     public String[] getInKeys(int argCount) {
-        var arr = new String[argCount + 1];
+        var arr = new String[argCount];
         switch (argCount) {
-            case 9:
+            case 10:
                 arr[9] = inKey9;
-            case 8:
+            case 9:
                 arr[8] = inKey8;
-            case 7:
+            case 8:
                 arr[7] = inKey7;
-            case 6:
+            case 7:
                 arr[6] = inKey6;
-            case 5:
+            case 6:
                 arr[5] = inKey5;
-            case 4:
+            case 5:
                 arr[4] = inKey4;
-            case 3:
+            case 4:
                 arr[3] = inKey3;
-            case 2:
+            case 3:
                 arr[2] = inKey2;
-            case 1:
+            case 2:
                 arr[1] = inKey1;
-            case 0:
+            case 1:
                 arr[0] = inKey0;
+            case 0:
             default:
                 break;
         }

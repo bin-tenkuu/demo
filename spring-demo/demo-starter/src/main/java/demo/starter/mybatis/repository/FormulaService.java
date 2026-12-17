@@ -2,6 +2,7 @@ package demo.starter.mybatis.repository;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import demo.core.enums.TimeType;
+import demo.core.util.Threads;
 import demo.starter.mybatis.entity.DefineFormula;
 import demo.starter.mybatis.entity.DefineFormulaArg;
 import demo.starter.mybatis.entity.DefineMeas;
@@ -10,32 +11,30 @@ import demo.starter.mybatis.mapper.DefineFormulaArgMapper;
 import demo.starter.mybatis.mapper.DefineFormulaMapper;
 import demo.starter.mybatis.mapper.DefineMeasMapper;
 import demo.starter.util.LuaUtil;
-import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.stereotype.Service;
-import party.iroiro.luajava.Consts;
 import party.iroiro.luajava.JFunction;
 import party.iroiro.luajava.Lua;
 import party.iroiro.luajava.luajit.LuaJit;
-import party.iroiro.luajava.value.LuaValue;
 
 import java.time.LocalDateTime;
-import java.util.EnumMap;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.function.Function;
 
 /**
  * @author bin
  * @since 2026/12/16
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class FormulaService implements InitializingBean {
-    private final EnumMap<TimeType, Map<String, DefineMeas>> measMap = new EnumMap<>(TimeType.class);
-    private final Map<LocalDateTime, Map<String, TimedMeasValue>> cache = new HashMap<>();
+    private final Map<TimeType, Map<String, DefineMeas>> measMap = new ConcurrentHashMap<>();
+    private final Map<LocalDateTime, Map<String, TimedMeasValue>> cache = new ConcurrentHashMap<>();
 
     private final DefineMeasMapper measMapper;
     private final DefineFormulaMapper formulaMapper;
@@ -50,12 +49,12 @@ public class FormulaService implements InitializingBean {
         if (meas == null) {
             return;
         }
-        measMap.computeIfAbsent(meas.getTimeType(), k -> new HashMap<>())
+        measMap.computeIfAbsent(meas.getTimeType(), k -> new ConcurrentHashMap<>())
                 .put(meas.getMeasKey(), meas);
     }
 
     public void startCache(LocalDateTime time) {
-        cache.put(time, new HashMap<>());
+        cache.put(time, new ConcurrentHashMap<>());
     }
 
     public void stopCache(LocalDateTime time) {
@@ -72,30 +71,30 @@ public class FormulaService implements InitializingBean {
         return meas;
     }
 
-    public TimedMeasValue getByTime(DefineMeas define, LocalDateTime time) {
+    public TimedMeasValue getByTime(DefineMeas meas, LocalDateTime time) {
         var column = new StringBuilder();
         var qw = new QueryWrapper<TimedMeasValue>();
-        var timeName = define.getHistoryTimeName();
+        var timeName = meas.getHistoryTimeName();
         column.append(timeName).append(" as time");
         qw.eq(timeName, time);
-        buildColumnWhere(define, column, qw);
-        var measValues = measMapper.listTimedMeasValueSql(define.getHistoryTableName(), column.toString(), qw);
+        buildColumnWhere(meas, column, qw);
+        var measValues = measMapper.listTimedMeasValueSql(meas.getHistoryTableName(), column.toString(), qw);
         var value = measValues == null || measValues.isEmpty() ? new TimedMeasValue() : measValues.get(0);
         var map = cache.get(time);
         if (map != null) {
-            map.put(define.getMeasKey(), value);
+            map.put(meas.getMeasKey(), value);
         }
         return value;
     }
 
-    public Map<LocalDateTime, TimedMeasValue> getByTime(DefineMeas define, LocalDateTime start, LocalDateTime end) {
+    public Map<LocalDateTime, TimedMeasValue> getByTime(DefineMeas meas, LocalDateTime start, LocalDateTime end) {
         var column = new StringBuilder();
         var qw = new QueryWrapper<TimedMeasValue>();
-        var timeName = define.getHistoryTimeName();
+        var timeName = meas.getHistoryTimeName();
         column.append(timeName).append(" as time");
         qw.ge(timeName, start).lt(timeName, end);
-        buildColumnWhere(define, column, qw);
-        var measValues = measMapper.listTimedMeasValueSql(define.getHistoryTableName(), column.toString(), qw);
+        buildColumnWhere(meas, column, qw);
+        var measValues = measMapper.listTimedMeasValueSql(meas.getHistoryTableName(), column.toString(), qw);
         if (measValues == null || measValues.isEmpty()) {
             return Map.of();
         }
@@ -116,31 +115,139 @@ public class FormulaService implements InitializingBean {
         }
     }
 
-    public void runLua(Long formulaId, LocalDateTime time, TimeType timeType, StringBuilder sb) {
-        var formula = formulaMapper.selectById(formulaId);
-        var formulaArgs = formulaArgMapper.listByFormulaId(formulaId);
-        for (var formulaArg : formulaArgs) {
-            runLua(formula, formulaArg, time, timeType, sb);
-        }
-    }
-
-    public void runLuaAll(LocalDateTime time, TimeType timeType, StringBuilder sb) {
+    public String runLuaAll(LocalDateTime time, TimeType timeType) {
         var formulaMap = toMap(formulaMapper.selectList(null), DefineFormula::getId);
         var formulaArgs = formulaArgMapper.selectList(null);
+        var nodes = new ConcurrentHashMap<String, List<RunTask>>();
         for (var formulaArg : formulaArgs) {
             var formula = formulaMap.get(formulaArg.getFormulaId());
             if (formula == null) {
                 continue;
             }
-            runLua(formula, formulaArg, time, timeType, sb);
+            var outKey = formulaArg.getOutKey();
+            var inKeys = formulaArg.getInKeys(formula.getArgCount());
+            // 所有参数必须不为空，否则不进入计算
+            var valid = true;
+            for (var inKey : inKeys) {
+                if (inKey == null) {
+                    valid = false;
+                    break;
+                }
+            }
+            if (!valid || findDefine(outKey, timeType) == null) {
+                continue;
+            }
+            nodes.computeIfAbsent(outKey, k -> new ArrayList<>())
+                    .add(new RunTask(formula, formulaArg, inKeys));
         }
+        if (nodes.isEmpty()) {
+            return "";
+        }
+
+        var pending = new ConcurrentHashMap<String, Integer>();
+        var dependents = new HashMap<String, Set<String>>();
+        var ready = new ArrayDeque<String>();
+        for (var entry : nodes.entrySet()) {
+            var outKey = entry.getKey();
+            var deps = new HashSet<String>();
+            for (var task : entry.getValue()) {
+                for (var inKey : task.inKeys()) {
+                    if (outKey.equals(inKey)) {
+                        continue;
+                    }
+                    var inDefine = findDefine(inKey, timeType);
+                    // otherMeas 视为已有数据，无需等待
+                    if (inDefine != null && Boolean.TRUE.equals(inDefine.getOtherMeas())) {
+                        continue;
+                    }
+                    if (nodes.containsKey(inKey)) {
+                        deps.add(inKey);
+                    }
+                }
+            }
+            pending.put(outKey, deps.size());
+            if (deps.isEmpty()) {
+                ready.add(outKey);
+            }
+            for (var dep : deps) {
+                dependents.computeIfAbsent(dep, k -> new HashSet<>()).add(outKey);
+            }
+        }
+
+        // 计算可调度节点数量，避免存在循环依赖时无限等待
+        var simPending = new HashMap<>(pending);
+        var simQueue = new ArrayDeque<>(ready);
+        int schedulable = 0;
+        while (!simQueue.isEmpty()) {
+            var key = simQueue.poll();
+            schedulable++;
+            for (var dependent : dependents.getOrDefault(key, Set.of())) {
+                if (simPending.merge(dependent, -1, Integer::sum) == 0) {
+                    simQueue.add(dependent);
+                }
+            }
+        }
+        if (schedulable < nodes.size()) {
+            log.warn("公式存在循环依赖或依赖不可达，已跳过部分公式: timeType={}, total={}, schedulable={}",
+                    timeType, nodes.size(), schedulable);
+        }
+        if (schedulable == 0) {
+            return "";
+        }
+
+        var sf = new StringBuffer();
+        var latch = new CountDownLatch(schedulable);
+        for (var outKey : ready) {
+            submitRun(outKey, nodes, dependents, pending, latch, time, timeType, sf);
+        }
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return sf.toString();
+    }
+
+    private void submitRun(
+            String outKey,
+            Map<String, List<RunTask>> nodes,
+            Map<String, Set<String>> dependents,
+            Map<String, Integer> pending,
+            CountDownLatch latch,
+            LocalDateTime time, TimeType timeType, StringBuffer sf
+    ) {
+        Threads.execute(() -> {
+            try {
+                var sb = new StringBuilder();
+                for (var task : nodes.get(outKey)) {
+                    sb.setLength(0);
+                    var formula = task.formula();
+                    runLua(formula, task.formulaArg(), time, timeType, sb);
+                    sf.append("\nformulaId=").append(formula.getId()).append("\n").append(sb);
+                }
+            } catch (Exception e) {
+                log.warn("公式计算异常: outKey={}", outKey, e);
+            } finally {
+                nodes.remove(outKey);
+                for (var dependent : dependents.getOrDefault(outKey, Set.of())) {
+                    if (pending.merge(dependent, -1, Integer::sum) == 0) {
+                        submitRun(dependent, nodes, dependents, pending, latch, time, timeType, sf);
+                    }
+                }
+                latch.countDown();
+            }
+        });
+    }
+
+    private record RunTask(DefineFormula formula, DefineFormulaArg formulaArg, String[] inKeys) {
     }
 
     public void runLua(
             DefineFormula formula, DefineFormulaArg formulaArg,
             LocalDateTime time, TimeType timeType, StringBuilder sb
     ) {
-        var out = findDefine(formulaArg.getOutKey(), timeType);
+        var outKey = formulaArg.getOutKey();
+        var out = findDefine(outKey, timeType);
         if (out == null) {
             return;
         }
@@ -152,13 +259,26 @@ public class FormulaService implements InitializingBean {
             }
         }
         try (var L = createLua(time, timeType, sb)) {
-            var values = eval(L, formula.getLuaScript(), inKeys);
+            for (int i = 0, argsLength = inKeys.length; i < argsLength; i++) {
+                var measKey = inKeys[i];
+                var meas = findDefine(measKey, timeType);
+                var measValue = getByTime(meas, time);
+                // Lua 中依次对应 arg0 ~ argN
+                var value1 = measValue.getValue();
+                var argN = "arg" + i;
+                LuaUtil.set(L, argN, value1);
+                LuaUtil.set(L, "meas" + i, measKey);
+                sb.append(argN).append(": ").append(measKey).append(" = ").append(value1).append("\n");
+            }
+            var values = L.eval(formula.getLuaScript());
             if (values.length < 1) {
                 return;
             }
-            var value = values[0];
-            if (value.type() == Lua.LuaType.NUMBER) {
-                setByTime(out, time, value.toNumber(), 1);
+            var luaValue = values[0];
+            if (luaValue.type() == Lua.LuaType.NUMBER) {
+                var value = luaValue.toNumber();
+                setByTime(out, time, value, 1);
+                sb.append("return ").append(outKey).append(" = ").append(value).append("\n");
             }
         }
     }
@@ -189,17 +309,12 @@ public class FormulaService implements InitializingBean {
         L.openLibrary("table");
         L.openLibrary("math");
 
-        if (sb != null) {
-            LuaUtil.set(L, "print", (JFunction) l -> {
+        LuaUtil.set(L, "print", (JFunction) l -> {
+            synchronized (sb) {
                 sb.append(l.get()).append("\n");
-                return 0;
-            });
-        } else {
-            LuaUtil.set(L, "print", (JFunction) l -> {
-                l.get();
-                return 0;
-            });
-        }
+            }
+            return 0;
+        });
         LuaUtil.set(L, "timeType", timeType.name());
         var map = new HashMap<String, JFunction>();
         LuaUtil.set(L, "double", map);
@@ -216,32 +331,6 @@ public class FormulaService implements InitializingBean {
         });
 
         return L;
-    }
-
-    @NotNull
-    private LuaValue[] eval(Lua L, String luaScript, String[] args) {
-        if (args.length == 0) {
-            return new LuaValue[0];
-        }
-        // 将 args 全部压栈传参，Lua 中依次对应 arg0 ~ argN
-        var names = new StringBuilder();
-        for (var i = 0; i < args.length; i++) {
-            if (i > 0) {
-                names.append(", ");
-            }
-            names.append("arg").append(i);
-        }
-        L.load("local " + names + " = ...;\n" + luaScript);
-        for (var arg : args) {
-            L.push(arg);
-        }
-        L.pCall(args.length, Consts.LUA_MULTRET);
-        int top = L.getTop();
-        var results = new LuaValue[top];
-        for (int i = top; i > 0; i--) {
-            results[i - 1] = L.get();
-        }
-        return results;
     }
 
 }

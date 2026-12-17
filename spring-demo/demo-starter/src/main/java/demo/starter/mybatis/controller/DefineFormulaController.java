@@ -12,6 +12,10 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -68,6 +72,24 @@ public class DefineFormulaController {
         var curr = timeType.truncatedTo(argRun.getTime());
         formulaService.runLua(formula, formulaArg, curr, timeType, sb);
         return ResultModel.success(sb.toString());
+    }
+
+    @Operation(summary = "公式-运行全部一次")
+    @PostMapping("/run")
+    public ResultModel<String> run(@RequestBody DefineFormulaArgRun argRun) {
+        var timeType = argRun.getTimeType();
+        var curr = timeType.truncatedTo(argRun.getTime());
+        var log = formulaService.runLuaAll(curr, timeType);
+        return ResultModel.success(log);
+    }
+
+    @Operation(summary = "lua脚本定义")
+    @GetMapping("/lua")
+    public ResponseEntity<Resource> getText2() {
+        ClassPathResource resource = new ClassPathResource("/lua.lua");
+        return ResponseEntity.ok()
+                .contentType(MediaType.TEXT_PLAIN)
+                .body(resource);
     }
 
     @Operation(summary = "参数-查询")

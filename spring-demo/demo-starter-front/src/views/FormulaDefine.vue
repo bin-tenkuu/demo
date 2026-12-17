@@ -1,9 +1,11 @@
 <script setup>
 import {computed, onMounted, reactive, ref} from 'vue'
 import {useRouter} from 'vue-router'
+import DateTimePicker from '../components/DateTimePicker.vue'
 
 const router = useRouter()
 const argKeys = Array.from({ length: 10 }, (_, i) => `arg${i}`)
+const timeTypes = ['year', 'month', 'day', 'hour', 'min15']
 
 const query = reactive({
   description: '',
@@ -203,6 +205,94 @@ function openArgs(item) {
   })
 }
 
+const showRunModal = ref(false)
+const runForm = reactive({ timeType: 'day', time: '' })
+const runLog = ref('')
+const runError = ref('')
+const running = ref(false)
+
+function pad2(n) {
+  return String(n).padStart(2, '0')
+}
+
+function toInputTime(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
+}
+
+function defaultTime(timeType) {
+  const start = new Date()
+  if (timeType === 'year') start.setFullYear(start.getFullYear() - 1)
+  else if (timeType === 'month') start.setMonth(start.getMonth() - 1)
+  else if (timeType === 'day') start.setDate(start.getDate() - 1)
+  else start.setHours(start.getHours() - 1)
+  return toInputTime(start)
+}
+
+function openRunAll() {
+  runForm.timeType = 'day'
+  runForm.time = defaultTime(runForm.timeType)
+  runLog.value = ''
+  runError.value = ''
+  showRunModal.value = true
+}
+
+function closeRunAll() {
+  showRunModal.value = false
+  runLog.value = ''
+  runError.value = ''
+}
+
+async function runAll() {
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(runForm.time)) {
+    runError.value = '时间格式应为 yyyy-MM-dd HH:mm:ss'
+    runLog.value = ''
+    return
+  }
+  running.value = true
+  runError.value = ''
+  runLog.value = ''
+  try {
+    const body = await post('/api/DefineFormula/run', {
+      timeType: runForm.timeType,
+      time: runForm.time,
+    })
+    runLog.value = body?.data ?? ''
+  } catch (e) {
+    runError.value = e.message
+  } finally {
+    running.value = false
+  }
+}
+
+const showLuaModal = ref(false)
+const luaScriptText = ref('')
+const luaScriptError = ref('')
+const luaScriptLoading = ref(false)
+
+async function openLuaScript() {
+  showLuaModal.value = true
+  luaScriptLoading.value = true
+  luaScriptError.value = ''
+  luaScriptText.value = ''
+  try {
+    const res = await fetch('/api/DefineFormula/lua')
+    if (!res.ok) {
+      throw new Error(`请求失败 (${res.status})`)
+    }
+    luaScriptText.value = await res.text()
+  } catch (e) {
+    luaScriptError.value = e.message
+  } finally {
+    luaScriptLoading.value = false
+  }
+}
+
+function closeLuaScript() {
+  showLuaModal.value = false
+  luaScriptText.value = ''
+  luaScriptError.value = ''
+}
+
 onMounted(() => load(1))
 </script>
 
@@ -210,6 +300,8 @@ onMounted(() => load(1))
   <div class="card">
     <div class="toolbar">
       <h2 style="margin: 0; margin-right: auto">公式定义</h2>
+      <button :disabled="loading" @click="openLuaScript">Lua脚本定义</button>
+      <button :disabled="loading" @click="openRunAll">运行全部</button>
       <button class="primary" @click="openCreate">新增公式</button>
     </div>
     <div class="toolbar">
@@ -305,6 +397,45 @@ onMounted(() => load(1))
         </div>
       </div>
     </div>
+    <div v-if="showLuaModal" class="modal-mask" @click.self="closeLuaScript">
+      <div class="modal">
+        <div class="modal-header">
+          <h3>Lua脚本定义</h3>
+          <button @click="closeLuaScript">关闭</button>
+        </div>
+        <div v-if="luaScriptLoading" class="muted">加载中...</div>
+        <div v-else-if="luaScriptError" class="error">{{ luaScriptError }}</div>
+        <pre v-else class="run-log">{{ luaScriptText }}</pre>
+      </div>
+    </div>
+    <div v-if="showRunModal" class="modal-mask" @click.self="closeRunAll">
+      <div class="modal">
+        <div class="modal-header">
+          <h3>运行全部</h3>
+          <button @click="closeRunAll">关闭</button>
+        </div>
+        <div class="form-grid">
+          <label>
+            <span>时间尺度</span>
+            <select v-model="runForm.timeType">
+              <option v-for="type in timeTypes" :key="type" :value="type">{{ type }}</option>
+            </select>
+          </label>
+          <label>
+            <span>时间 *</span>
+            <DateTimePicker v-model="runForm.time" />
+          </label>
+        </div>
+        <div v-if="runError" class="error">{{ runError }}</div>
+        <div v-if="runLog" class="run-log">{{ runLog }}</div>
+        <div class="toolbar modal-actions">
+          <button class="primary" :disabled="running" @click="runAll">
+            {{ running ? '运行中...' : '确定' }}
+          </button>
+          <button :disabled="running" @click="closeRunAll">取消</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -393,6 +524,23 @@ onMounted(() => load(1))
 .modal-actions {
   margin-top: 16px;
   margin-bottom: 0;
+}
+
+.form-grid select {
+  flex: 1;
+  min-width: 0;
+}
+
+.run-log {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #f3f4f6;
+  color: #111827;
+  font-size: 13px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 </style>
