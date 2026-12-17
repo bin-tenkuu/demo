@@ -1,0 +1,486 @@
+<script setup>
+import {computed, onMounted, ref} from 'vue'
+
+const NODE_W = 280
+const HEADER_H = 30
+const IN_ROW_H = 20
+const OUT_PANE_W = 100
+const COL_GAP = 110
+const ROW_GAP = 24
+const PAD = 40
+
+const nodes = ref([])
+const edges = ref([])
+const loading = ref(false)
+const error = ref('')
+const scale = ref(1)
+const selectedId = ref('')
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    const res = await fetch('/api/DefineFormula/graph')
+    const body = await res.json()
+    if (!res.ok) throw new Error(body?.message || `请求失败 (${res.status})`)
+    if (body?.code !== undefined && body.code !== 200) throw new Error(body.message || '请求失败')
+    nodes.value = body?.data?.nodes ?? []
+    edges.value = body?.data?.edges ?? []
+    if (selectedId.value && !nodes.value.some((n) => n.id === selectedId.value)) {
+      selectedId.value = ''
+    }
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    loading.value = false
+  }
+}
+
+function inputCount(node) {
+  return Math.max((node.inKeys ?? []).length, 1)
+}
+
+function nodeHeight(node) {
+  return Math.max(60, HEADER_H + inputCount(node) * IN_ROW_H + 12)
+}
+
+function inputRowY(node, index) {
+  const idx = Math.max(0, Math.min(index ?? 0, inputCount(node) - 1))
+  return node.y + HEADER_H + idx * IN_ROW_H + IN_ROW_H / 2 + 2
+}
+
+function outputPortY(node) {
+  return node.y + HEADER_H + (node.h - HEADER_H) / 2
+}
+
+const layout = computed(() => {
+  const nodeMap = new Map(nodes.value.map((n) => [n.id, n]))
+  const incoming = new Map()
+  for (const edge of edges.value) {
+    if (!nodeMap.has(edge.from) || !nodeMap.has(edge.to)) continue
+    if (!incoming.has(edge.to)) incoming.set(edge.to, [])
+    incoming.get(edge.to).push(edge)
+  }
+
+  // 计算列（层）：从左到右，输入在左，输出在右；遇到环路时忽略回边
+  const layerMemo = new Map()
+  function getLayer(id, stack) {
+    if (layerMemo.has(id)) return layerMemo.get(id)
+    if (stack.has(id)) return 0
+    stack.add(id)
+    let layer = 0
+    for (const edge of incoming.get(id) ?? []) {
+      if (edge.from === id) continue
+      layer = Math.max(layer, getLayer(edge.from, stack) + 1)
+    }
+    stack.delete(id)
+    layerMemo.set(id, layer)
+    return layer
+  }
+  for (const node of nodes.value) getLayer(node.id, new Set())
+
+  const columns = new Map()
+  for (const node of nodes.value) {
+    const layer = layerMemo.get(node.id) ?? 0
+    if (!columns.has(layer)) columns.set(layer, [])
+    columns.get(layer).push(node)
+  }
+  const layerKeys = [...columns.keys()].sort((a, b) => a - b)
+
+  const positions = new Map()
+  let maxBottom = 0
+  let maxLayer = 0
+
+  for (const layer of layerKeys) {
+    maxLayer = Math.max(maxLayer, layer)
+    const col = columns.get(layer)
+    const x = PAD + layer * (NODE_W + COL_GAP)
+    const desired = new Map()
+    for (const node of col) {
+      const centers = []
+      for (const edge of incoming.get(node.id) ?? []) {
+        const from = positions.get(edge.from)
+        if (from) centers.push(outputPortY(from))
+      }
+      desired.set(node.id, centers.length ? centers.reduce((a, b) => a + b, 0) / centers.length : null)
+    }
+    col.sort((a, b) => {
+      const da = desired.get(a.id)
+      const db = desired.get(b.id)
+      if (da === null && db === null) {
+        return String(a.outKey ?? a.id).localeCompare(String(b.outKey ?? b.id))
+      }
+      if (da === null) return 1
+      if (db === null) return -1
+      return da - db
+    })
+
+    let cursor = PAD
+    for (const node of col) {
+      const h = nodeHeight(node)
+      const center = desired.get(node.id)
+      const top = center === null ? cursor : Math.max(cursor, center - h / 2)
+      positions.set(node.id, {x, y: top, w: NODE_W, h})
+      cursor = top + h + ROW_GAP
+      maxBottom = Math.max(maxBottom, top + h)
+    }
+  }
+
+  const width = PAD * 2 + (maxLayer + 1) * NODE_W + maxLayer * COL_GAP
+  const height = Math.max(maxBottom + PAD, PAD * 2 + 60)
+
+  const positionedNodes = nodes.value.map((node) => ({...node, ...positions.get(node.id)}))
+  const posMap = new Map(positionedNodes.map((n) => [n.id, n]))
+
+  const routedEdges = []
+  edges.value.forEach((edge, edgeIndex) => {
+    const from = posMap.get(edge.from)
+    const to = posMap.get(edge.to)
+    if (!from || !to) return
+    const x1 = from.x + from.w
+    const y1 = outputPortY(from)
+    const x2 = to.x
+    const y2 = inputRowY(to, edge.index)
+    const dx = Math.max(50, Math.abs(x2 - x1) * 0.45)
+    routedEdges.push({
+      ...edge,
+      key: `${edge.from}->${edge.to}-${edge.index ?? 0}-${edgeIndex}`,
+      d: `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`,
+    })
+  })
+
+  return {nodes: positionedNodes, edges: routedEdges, width, height}
+})
+
+const selectedNode = computed(() => nodes.value.find((n) => n.id === selectedId.value) ?? null)
+
+const highlighted = computed(() => {
+  if (!selectedId.value) return null
+  const nodeIds = new Set([selectedId.value])
+  const edgeKeys = new Set()
+  for (const edge of layout.value.edges) {
+    if (edge.from === selectedId.value || edge.to === selectedId.value) {
+      nodeIds.add(edge.from)
+      nodeIds.add(edge.to)
+      edgeKeys.add(edge.key)
+    }
+  }
+  return {nodeIds, edgeKeys}
+})
+
+function isNodeActive(id) {
+  return !highlighted.value || highlighted.value.nodeIds.has(id)
+}
+
+function isEdgeActive(edge) {
+  return !highlighted.value || highlighted.value.edgeKeys.has(edge.key)
+}
+
+function selectNode(node) {
+  selectedId.value = selectedId.value === node.id ? '' : node.id
+}
+
+function truncate(text, max) {
+  const value = String(text ?? '')
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value
+}
+
+function zoom(delta) {
+  scale.value = Math.min(2, Math.max(0.4, Number((scale.value + delta).toFixed(2))))
+}
+
+function resetZoom() {
+  scale.value = 1
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div>
+    <div class="toolbar">
+      <span class="muted" style="margin-right: auto">节点左侧为输入 Key，右侧为输出 Key，连线表示公式间的输出/输入依赖</span>
+    </div>
+    <div class="toolbar">
+      <button :disabled="loading" @click="load">刷新</button>
+      <button :disabled="scale <= 0.4" @click="zoom(-0.1)">缩小</button>
+      <button :disabled="scale >= 2" @click="zoom(0.1)">放大</button>
+      <button @click="resetZoom">重置缩放</button>
+      <span class="muted">当前缩放 {{ Math.round(scale * 100) }}%</span>
+      <span class="muted">共 {{ nodes.length }} 个公式节点，{{ edges.length }} 条连线</span>
+    </div>
+
+    <p v-if="error" class="error">{{ error }}</p>
+    <p v-if="loading" class="muted">加载中...</p>
+
+    <div v-else-if="nodes.length === 0" class="muted">暂无公式参数绑定数据</div>
+
+    <div v-else class="graph-layout">
+      <div class="graph-scroll">
+        <svg
+          :width="layout.width * scale"
+          :height="layout.height * scale"
+          :viewBox="`0 0 ${layout.width} ${layout.height}`"
+          class="graph-svg"
+        >
+          <defs>
+            <marker
+              id="arrow"
+              viewBox="0 0 10 10"
+              refX="9"
+              refY="5"
+              markerWidth="7"
+              markerHeight="7"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="#9ca3af" />
+            </marker>
+            <marker
+              id="arrow-active"
+              viewBox="0 0 10 10"
+              refX="9"
+              refY="5"
+              markerWidth="7"
+              markerHeight="7"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="#4f46e5" />
+            </marker>
+          </defs>
+
+          <g
+            v-for="edge in layout.edges"
+            :key="edge.key"
+            class="edge"
+            :opacity="isEdgeActive(edge) ? 1 : 0.2"
+          >
+            <path
+              :d="edge.d"
+              fill="none"
+              :stroke="highlighted?.edgeKeys.has(edge.key) ? '#4f46e5' : '#9ca3af'"
+              stroke-width="1.5"
+              :marker-end="highlighted?.edgeKeys.has(edge.key) ? 'url(#arrow-active)' : 'url(#arrow)'"
+            />
+          </g>
+
+          <g
+            v-for="node in layout.nodes"
+            :key="node.id"
+            class="node"
+            :class="{selected: selectedId === node.id}"
+            :opacity="isNodeActive(node.id) ? 1 : 0.25"
+            @click="selectNode(node)"
+          >
+            <title>{{ node.description }}（公式 #{{ node.formulaId }}）</title>
+            <rect :x="node.x" :y="node.y" :width="node.w" :height="node.h" rx="8" stroke-width="1.5" />
+            <line
+              :x1="node.x"
+              :x2="node.x + node.w"
+              :y1="node.y + HEADER_H"
+              :y2="node.y + HEADER_H"
+              class="divider"
+            />
+            <line
+              :x1="node.x + node.w - OUT_PANE_W"
+              :x2="node.x + node.w - OUT_PANE_W"
+              :y1="node.y + HEADER_H"
+              :y2="node.y + node.h"
+              class="divider"
+            />
+            <text :x="node.x + 10" :y="node.y + 20" class="node-title">
+              {{ truncate(node.description, 14) }}
+                <tspan class="node-sub"> #{{ node.formulaId }}</tspan>
+            </text>
+
+            <template v-if="(node.inKeys ?? []).length > 0">
+              <g v-for="(key, idx) in node.inKeys" :key="idx">
+                <text :x="node.x + 10" :y="inputRowY(node, idx) + 4" class="in-line">
+                  <tspan class="arg-tag">arg{{ idx }}</tspan>
+                  <tspan dx="4">{{ key || '未绑定' }}</tspan>
+                </text>
+                <circle
+                  :cx="node.x"
+                  :cy="inputRowY(node, idx)"
+                  r="3"
+                  class="port"
+                />
+              </g>
+            </template>
+            <text v-else :x="node.x + 10" :y="node.y + HEADER_H + 18" class="node-sub">
+              无输入参数
+            </text>
+
+            <text
+              :x="node.x + node.w - 10"
+              :y="outputPortY(node) - 4"
+              text-anchor="end"
+              class="out-label"
+            >
+              输出
+            </text>
+            <text
+              :x="node.x + node.w - 10"
+              :y="outputPortY(node) + 12"
+              text-anchor="end"
+              class="out-key"
+            >
+              {{ truncate(node.outKey || '未绑定', 12) }}
+            </text>
+            <circle
+              :cx="node.x + node.w"
+              :cy="outputPortY(node)"
+              r="3"
+              class="port"
+            />
+          </g>
+        </svg>
+      </div>
+
+      <aside v-if="selectedNode" class="detail">
+        <h3>公式节点详情</h3>
+        <div class="detail-row"><span>公式</span>#{{ selectedNode.formulaId }} {{ selectedNode.description }}</div>
+        <div class="detail-row"><span>绑定 ID</span>{{ selectedNode.argId }}</div>
+        <div class="detail-row"><span>参数数量</span>{{ selectedNode.argCount }}</div>
+        <div class="detail-row"><span>输出 Key</span>{{ selectedNode.outKey || '未绑定' }}</div>
+        <div class="detail-row">
+          <span>输入 Key</span>
+          <ul class="detail-list">
+            <li v-for="(key, idx) in selectedNode.inKeys" :key="idx">
+              arg{{ idx }} ← {{ key || '未绑定' }}
+            </li>
+          </ul>
+        </div>
+        <button @click="selectedId = ''">取消选中</button>
+      </aside>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.graph-layout {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.graph-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #fafafa;
+  max-height: 75vh;
+}
+
+.graph-svg {
+  display: block;
+}
+
+.node {
+  cursor: pointer;
+}
+
+.node rect {
+  fill: #fffbeb;
+  stroke: #d97706;
+  transition: filter 0.15s;
+}
+
+.node:hover rect {
+  filter: brightness(0.97);
+}
+
+.node.selected rect {
+  stroke: #4f46e5;
+  stroke-width: 2.5;
+  filter: drop-shadow(0 0 4px rgba(79, 70, 229, 0.5));
+}
+
+.divider {
+  stroke: #f3e0b5;
+  stroke-width: 1;
+}
+
+.node-title {
+  font-size: 12px;
+  font-weight: 600;
+  fill: #111827;
+}
+
+.node-sub {
+  font-size: 10px;
+  font-weight: 400;
+  fill: #9ca3af;
+}
+
+.in-line {
+  font-size: 11px;
+  fill: #1f2937;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.arg-tag {
+  fill: #b45309;
+  font-size: 10px;
+}
+
+.out-label {
+  font-size: 10px;
+  fill: #9ca3af;
+}
+
+.out-key {
+  font-size: 12px;
+  font-weight: 600;
+  fill: #1d4ed8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.port {
+  fill: #fff;
+  stroke: #d97706;
+  stroke-width: 1.5;
+}
+
+.detail {
+  flex: 0 0 280px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 16px;
+  text-align: left;
+  background: #fff;
+}
+
+.detail h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  color: #213547;
+}
+
+.detail-row {
+  font-size: 13px;
+  color: #111827;
+  margin-bottom: 8px;
+  word-break: break-word;
+}
+
+.detail-row > span {
+  display: inline-block;
+  width: 76px;
+  color: #6b7280;
+  vertical-align: top;
+}
+
+.detail-list {
+  display: inline-block;
+  margin: 0;
+  padding-left: 16px;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+</style>

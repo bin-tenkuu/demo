@@ -6,6 +6,7 @@ import demo.starter.mybatis.entity.DefineFormulaArg;
 import demo.starter.mybatis.mapper.DefineFormulaArgMapper;
 import demo.starter.mybatis.mapper.DefineFormulaMapper;
 import demo.starter.mybatis.model.DefineFormulaArgRun;
+import demo.starter.mybatis.model.FormulaGraph;
 import demo.starter.mybatis.query.DefineFormulaQuery;
 import demo.starter.mybatis.repository.FormulaService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -90,6 +91,12 @@ public class DefineFormulaController {
         return ResponseEntity.ok()
                 .contentType(MediaType.TEXT_PLAIN)
                 .body(resource);
+    }
+
+    @Operation(summary = "公式-参数绑定关系图")
+    @GetMapping("/graph")
+    public ResultModel<FormulaGraph> graph() {
+        return ResultModel.success(formulaService.buildGraph());
     }
 
     @Operation(summary = "参数-查询")

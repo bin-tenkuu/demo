@@ -2,6 +2,7 @@
 import {computed, onMounted, reactive, ref} from 'vue'
 import {useRouter} from 'vue-router'
 import DateTimePicker from '../components/DateTimePicker.vue'
+import FormulaGraph from './FormulaGraph.vue'
 
 const router = useRouter()
 const argKeys = Array.from({ length: 10 }, (_, i) => `arg${i}`)
@@ -293,6 +294,16 @@ function closeLuaScript() {
   luaScriptError.value = ''
 }
 
+const showGraphModal = ref(false)
+
+function openGraph() {
+  showGraphModal.value = true
+}
+
+function closeGraph() {
+  showGraphModal.value = false
+}
+
 onMounted(() => load(1))
 </script>
 
@@ -300,6 +311,7 @@ onMounted(() => load(1))
   <div class="card">
     <div class="toolbar">
       <h2 style="margin: 0; margin-right: auto">公式定义</h2>
+      <button @click="openGraph">参数绑定关系图</button>
       <button :disabled="loading" @click="openLuaScript">Lua脚本定义</button>
       <button :disabled="loading" @click="openRunAll">运行全部</button>
       <button class="primary" @click="openCreate">新增公式</button>
@@ -408,6 +420,15 @@ onMounted(() => load(1))
         <pre v-else class="run-log">{{ luaScriptText }}</pre>
       </div>
     </div>
+    <div v-if="showGraphModal" class="modal-mask" @click.self="closeGraph">
+      <div class="modal graph-modal">
+        <div class="modal-header">
+          <h3>公式参数绑定关系图</h3>
+          <button @click="closeGraph">关闭</button>
+        </div>
+        <FormulaGraph />
+      </div>
+    </div>
     <div v-if="showRunModal" class="modal-mask" @click.self="closeRunAll">
       <div class="modal">
         <div class="modal-header">
@@ -468,6 +489,10 @@ onMounted(() => load(1))
   max-height: 90vh;
   overflow-y: auto;
   text-align: left;
+}
+
+.graph-modal {
+  width: 96vw;
 }
 
 .modal-header {

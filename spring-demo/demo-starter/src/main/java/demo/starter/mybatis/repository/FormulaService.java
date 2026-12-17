@@ -10,6 +10,7 @@ import demo.starter.mybatis.entity.TimedMeasValue;
 import demo.starter.mybatis.mapper.DefineFormulaArgMapper;
 import demo.starter.mybatis.mapper.DefineFormulaMapper;
 import demo.starter.mybatis.mapper.DefineMeasMapper;
+import demo.starter.mybatis.model.FormulaGraph;
 import demo.starter.util.LuaUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -53,12 +54,71 @@ public class FormulaService implements InitializingBean {
                 .put(meas.getMeasKey(), meas);
     }
 
-    public void startCache(LocalDateTime time) {
+    private void startCache(LocalDateTime time) {
         cache.put(time, new ConcurrentHashMap<>());
     }
 
-    public void stopCache(LocalDateTime time) {
+    private void stopCache(LocalDateTime time) {
         cache.remove(time);
+    }
+
+    public FormulaGraph buildGraph() {
+        var formulas = toMap(formulaMapper.selectList(null), DefineFormula::getId);
+        var formulaArgs = formulaArgMapper.selectList(null);
+
+        var nodes = new ArrayList<FormulaGraph.Node>();
+        var producers = new HashMap<String, List<String>>();
+        for (var arg : formulaArgs) {
+            var formula = formulas.get(arg.getFormulaId());
+            if (formula == null) {
+                continue;
+            }
+            int argCount = formula.getArgCount() == null ? 0 : formula.getArgCount();
+            var inKeyList = new ArrayList<String>(argCount);
+            for (var inKey : arg.getInKeys(argCount)) {
+                inKeyList.add(inKey == null || inKey.isBlank() ? null : inKey);
+            }
+            var nodeId = "formula-" + arg.getId();
+            nodes.add(new FormulaGraph.Node(
+                    nodeId,
+                    formula.getId(),
+                    arg.getId(),
+                    formula.getDescription(),
+                    argCount,
+                    arg.getOutKey(),
+                    inKeyList
+            ));
+            var outKey = arg.getOutKey();
+            if (outKey != null && !outKey.isBlank()) {
+                producers.computeIfAbsent(outKey, k -> new ArrayList<>()).add(nodeId);
+            }
+        }
+
+        // 公式输出 Key 与其它公式输入 Key 相同则建立依赖连线
+        var edges = new ArrayList<FormulaGraph.Edge>();
+        for (var arg : formulaArgs) {
+            var formula = formulas.get(arg.getFormulaId());
+            if (formula == null) {
+                continue;
+            }
+            int argCount = formula.getArgCount() == null ? 0 : formula.getArgCount();
+            var inKeys = arg.getInKeys(argCount);
+            var targetId = "formula-" + arg.getId();
+            for (int i = 0; i < inKeys.length; i++) {
+                var inKey = inKeys[i];
+                if (inKey == null || inKey.isBlank()) {
+                    continue;
+                }
+                for (var fromId : producers.getOrDefault(inKey, List.of())) {
+                    if (fromId.equals(targetId)) {
+                        continue;
+                    }
+                    edges.add(new FormulaGraph.Edge(fromId, targetId, inKey, i));
+                }
+            }
+        }
+
+        return new FormulaGraph(nodes, edges);
     }
 
     public DefineMeas findDefine(String measKey, TimeType timeType) {
@@ -116,6 +176,7 @@ public class FormulaService implements InitializingBean {
     }
 
     public String runLuaAll(LocalDateTime time, TimeType timeType) {
+        startCache(time);
         var formulaMap = toMap(formulaMapper.selectList(null), DefineFormula::getId);
         var formulaArgs = formulaArgMapper.selectList(null);
         var nodes = new ConcurrentHashMap<String, List<RunTask>>();
@@ -205,6 +266,7 @@ public class FormulaService implements InitializingBean {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+        stopCache(time);
         return sf.toString();
     }
 
