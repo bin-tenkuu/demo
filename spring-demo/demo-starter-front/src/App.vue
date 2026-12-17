@@ -9,7 +9,6 @@ import {RouterLink, RouterView} from 'vue-router'
       <nav class="nav">
         <RouterLink to="/">首页</RouterLink>
         <RouterLink to="/file">文件</RouterLink>
-        <RouterLink to="/formula">公式</RouterLink>
         <RouterLink to="/formula-define">公式定义</RouterLink>
         <RouterLink to="/meas">测点定义</RouterLink>
       </nav>

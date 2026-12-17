@@ -120,12 +120,14 @@
     </update>
 
     <select id="listMeasKey" resultType="java.lang.String">
-        select distinct meas_key
+        select meas_key
         from define_meas
         where other_meas = 0
+          and time_type = #{timeType}
         <if test="filter">
-            except select distinct out_key
+            except select out_key
             from define_formula_arg
+            where time_type = #{timeType}
         </if>
     </select>
 

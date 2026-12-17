@@ -3,7 +3,9 @@ package demo.starter.mybatis.entity;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import demo.core.enums.TimeType;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -18,8 +20,13 @@ import lombok.Setter;
 public class DefineFormulaArg {
     @TableId("id")
     private Long id;
+    @NotNull(message = "公式定义Id 必填")
     @TableField("formula_id")
     private Long formulaId;
+    @NotNull(message = "时间类型 必填")
+    @TableField(TIME_TYPE)
+    private TimeType timeType;
+    public static final String TIME_TYPE = "time_type";
     @TableField("out_key")
     private String outKey;
     @TableField("in_key0")

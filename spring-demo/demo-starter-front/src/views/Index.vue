@@ -13,10 +13,6 @@ import {RouterLink} from 'vue-router'
         <h3>文件管理</h3>
         <p>浏览、上传和下载后端文件。</p>
       </RouterLink>
-      <RouterLink class="link-card" to="/formula">
-        <h3>公式任务</h3>
-        <p>启动、查看和清空公式计算任务。</p>
-      </RouterLink>
       <RouterLink class="link-card" to="/formula-define">
         <h3>公式定义</h3>
         <p>管理公式定义及参数绑定。</p>

@@ -86,8 +86,11 @@ public class DefineMeasController {
 
     @Operation(summary = "已定义测点，filter=true时去除已在公式定义绑定输出的测点")
     @GetMapping("/measKyes")
-    public ResultModel<List<String>> measKeys(@RequestParam Boolean filter) {
-        var list = mapper.listMeasKey(filter);
+    public ResultModel<List<String>> measKeys(
+            @RequestParam Boolean filter,
+            @RequestParam TimeType timeType
+    ) {
+        var list = mapper.listMeasKey(timeType, filter);
         return ResultModel.success(list);
     }
 

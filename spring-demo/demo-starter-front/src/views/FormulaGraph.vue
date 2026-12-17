@@ -9,18 +9,21 @@ const COL_GAP = 110
 const ROW_GAP = 24
 const PAD = 40
 
+const timeTypes = ['year', 'month', 'day', 'hour', 'min15']
+
 const nodes = ref([])
 const edges = ref([])
 const loading = ref(false)
 const error = ref('')
 const scale = ref(1)
 const selectedId = ref('')
+const timeType = ref('day')
 
 async function load() {
   loading.value = true
   error.value = ''
   try {
-    const res = await fetch('/api/DefineFormula/graph')
+    const res = await fetch(`/api/DefineFormula/graph?timeType=${encodeURIComponent(timeType.value)}`)
     const body = await res.json()
     if (!res.ok) throw new Error(body?.message || `请求失败 (${res.status})`)
     if (body?.code !== undefined && body.code !== 200) throw new Error(body.message || '请求失败')
@@ -202,6 +205,12 @@ onMounted(load)
       <span class="muted" style="margin-right: auto">节点左侧为输入 Key，右侧为输出 Key，连线表示公式间的输出/输入依赖</span>
     </div>
     <div class="toolbar">
+      <label>
+        时间尺度
+        <select v-model="timeType" :disabled="loading" @change="load">
+          <option v-for="type in timeTypes" :key="type" :value="type">{{ type }}</option>
+        </select>
+      </label>
       <button :disabled="loading" @click="load">刷新</button>
       <button :disabled="scale <= 0.4" @click="zoom(-0.1)">缩小</button>
       <button :disabled="scale >= 2" @click="zoom(0.1)">放大</button>

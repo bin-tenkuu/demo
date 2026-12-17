@@ -1,5 +1,6 @@
 package demo.starter.mybatis.controller;
 
+import demo.core.enums.TimeType;
 import demo.core.model.ResultModel;
 import demo.starter.mybatis.entity.DefineFormula;
 import demo.starter.mybatis.entity.DefineFormulaArg;
@@ -19,6 +20,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.EnumSet;
 import java.util.List;
 
 /**
@@ -71,7 +73,7 @@ public class DefineFormulaController {
         var timeType = argRun.getTimeType();
         var formula = mapper.selectById(formulaArg.getFormulaId());
         var curr = timeType.truncatedTo(argRun.getTime());
-        formulaService.runLua(formula, formulaArg, curr, timeType, sb);
+        formulaService.runLua(formula, formulaArg, curr, sb);
         return ResultModel.success(sb.toString());
     }
 
@@ -95,14 +97,17 @@ public class DefineFormulaController {
 
     @Operation(summary = "公式-参数绑定关系图")
     @GetMapping("/graph")
-    public ResultModel<FormulaGraph> graph() {
-        return ResultModel.success(formulaService.buildGraph());
+    public ResultModel<FormulaGraph> graph(@RequestParam TimeType timeType) {
+        return ResultModel.success(formulaService.buildGraph(timeType));
     }
 
     @Operation(summary = "参数-查询")
     @GetMapping("/arg/list")
-    public ResultModel<List<DefineFormulaArg>> page(@RequestParam Long formulaId) {
-        var page = argMapper.listByFormulaId(formulaId);
+    public ResultModel<List<DefineFormulaArg>> page(
+            @RequestParam Long formulaId,
+            @RequestParam(required = false) TimeType timeType
+    ) {
+        var page = argMapper.listByKey(formulaId, timeType, null);
         return ResultModel.success(page);
     }
 
@@ -112,6 +117,24 @@ public class DefineFormulaController {
         argMapper.insert(arg);
         return ResultModel.success();
     }
+
+    @Operation(summary = "参数-修改全部时间类型")
+    @PostMapping("/updateByIdAll")
+    public ResultModel<?> updateByIdAll(@RequestBody @Valid DefineFormulaArg meas) {
+        argMapper.updateById(meas);
+        var set = EnumSet.allOf(TimeType.class);
+        var defineMeas = argMapper.listByKey(null, null, meas.getOutKey());
+        for (var define : defineMeas) {
+            set.remove(define.getTimeType());
+        }
+        for (var type : set) {
+            meas.setId(null);
+            meas.setTimeType(type);
+            argMapper.insert(meas);
+        }
+        return ResultModel.success();
+    }
+
 
     @Operation(summary = "参数-修改")
     @PostMapping("/arg/updateById")

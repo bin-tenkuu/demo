@@ -13,6 +13,7 @@ const formulaId = computed(() => route.params.formulaId)
 const formulaDescription = computed(() => route.query.description || '')
 
 const argCount = ref(parseArgCount(route.query.argCount))
+const queryTimeType = ref('')
 const list = ref([])
 const loading = ref(false)
 const saving = ref(false)
@@ -41,6 +42,7 @@ function emptyForm() {
   const data = {
     id: null,
     formulaId: null,
+    timeType: 'day',
     outKey: '',
   }
   for (const key of inKeyKeys) data[key] = ''
@@ -89,9 +91,11 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const body = await request(
-      `/api/DefineFormula/arg/list?formulaId=${encodeURIComponent(formulaId.value)}`,
-    )
+    let url = `/api/DefineFormula/arg/list?formulaId=${encodeURIComponent(formulaId.value)}`
+    if (queryTimeType.value) {
+      url += `&timeType=${encodeURIComponent(queryTimeType.value)}`
+    }
+    const body = await request(url)
     list.value = body?.data ?? []
     if (argCount.value === null) {
       argCount.value = inferArgCount(list.value)
@@ -106,9 +110,10 @@ async function load() {
 async function loadOptions() {
   optionsLoading.value = true
   try {
+    const timeType = encodeURIComponent(form.timeType)
     const [outBody, inBody] = await Promise.all([
-      request('/api/DefineMeas/measKyes?filter=true'),
-      request('/api/DefineMeas/measKyes?filter=false'),
+      request(`/api/DefineMeas/measKyes?timeType=${timeType}&filter=true`),
+      request(`/api/DefineMeas/measKyes?timeType=${timeType}&filter=false`),
     ])
     outKeyOptions.value = (outBody?.data ?? []).map((item) => String(item))
     inKeyOptions.value = (inBody?.data ?? []).map((item) => String(item))
@@ -133,6 +138,7 @@ function openEdit(item) {
   const data = emptyForm()
   data.id = item.id
   data.formulaId = item.formulaId ?? Number(formulaId.value)
+  data.timeType = item.timeType ?? 'day'
   data.outKey = item.outKey ?? ''
   for (const key of inKeyKeys) {
     data[key] = item[key] ?? ''
@@ -154,6 +160,7 @@ function buildFormPayload() {
   const count = argCount.value ?? 0
   const payload = {
     formulaId: Number(formulaId.value),
+    timeType: form.timeType,
     outKey: form.outKey,
   }
   if (editing.value) payload.id = form.id
@@ -188,6 +195,17 @@ async function save() {
     error.value = e.message
   } finally {
     saving.value = false
+  }
+}
+
+async function updateByIdAll(item) {
+  if (!window.confirm(`确定将参数绑定 ${item.outKey} 修改为全部时间类型吗？`)) return
+  error.value = ''
+  try {
+    await post('/api/DefineFormula/updateByIdAll', item)
+    await load()
+  } catch (e) {
+    error.value = e.message
   }
 }
 
@@ -233,7 +251,7 @@ function defaultTime(timeType) {
 
 function openDebug(item) {
   debugItem.value = item
-  debugForm.timeType = 'day'
+  debugForm.timeType = item.timeType ?? 'day'
   debugForm.time = defaultTime(debugForm.timeType)
   debugResult.value = ''
   debugError.value = ''
@@ -284,6 +302,14 @@ onMounted(load)
       </h2>
       <button class="primary" :disabled="loading" @click="openCreate">新增参数绑定</button>
     </div>
+    <div class="toolbar">
+      <select v-model="queryTimeType">
+        <option value="">全部时间尺度</option>
+        <option v-for="type in timeTypes" :key="type" :value="type">{{ type }}</option>
+      </select>
+      <button class="primary" :disabled="loading" @click="load()">查询</button>
+      <button :disabled="loading" @click="queryTimeType = ''; load()">重置</button>
+    </div>
 
     <div v-if="error && !showModal" class="error">{{ error }}</div>
 
@@ -292,6 +318,7 @@ onMounted(load)
       <table v-else>
         <thead>
           <tr>
+            <th>时间尺度</th>
             <th>输出 Key</th>
             <th v-for="idx in visibleInKeyIndices" :key="idx">输入 Key {{ idx }}</th>
             <th>操作</th>
@@ -299,18 +326,20 @@ onMounted(load)
         </thead>
         <tbody>
           <tr v-for="item in list" :key="item.id">
+            <td>{{ item.timeType }}</td>
             <td>{{ item.outKey }}</td>
             <td v-for="idx in visibleInKeyIndices" :key="idx">{{ item[`inKey${idx}`] }}</td>
             <td>
               <div class="row actions">
                 <button @click="openEdit(item)">编辑</button>
+                <button @click="updateByIdAll(item)">修改全部时间类型</button>
                 <button @click="openDebug(item)">调试运行</button>
                 <button @click="deleteById(item)">删除</button>
               </div>
             </td>
           </tr>
           <tr v-if="list.length === 0">
-            <td :colspan="visibleInKeyIndices.length + 2" class="muted">暂无数据</td>
+            <td :colspan="visibleInKeyIndices.length + 3" class="muted">暂无数据</td>
           </tr>
         </tbody>
       </table>
@@ -323,6 +352,12 @@ onMounted(load)
           <button @click="closeModal">关闭</button>
         </div>
         <div class="form-rows">
+          <div class="form-row">
+            <span class="form-label">时间尺度 *</span>
+            <select v-model="form.timeType" @change="loadOptions">
+              <option v-for="type in timeTypes" :key="type" :value="type">{{ type }}</option>
+            </select>
+          </div>
           <div class="form-row">
             <span class="form-label">输出 Key *</span>
             <SearchSelect

@@ -3,7 +3,6 @@ import {createRouter, createWebHashHistory} from 'vue-router'
 const routes = [
   { path: '/', name: 'index', component: () => import('../views/Index.vue') },
   { path: '/file', name: 'file', component: () => import('../views/File.vue') },
-  { path: '/formula', name: 'formula', component: () => import('../views/Formula.vue') },
   {
     path: '/formula-define',
     name: 'formula-define',

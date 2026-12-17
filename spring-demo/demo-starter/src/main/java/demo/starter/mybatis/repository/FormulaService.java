@@ -62,9 +62,9 @@ public class FormulaService implements InitializingBean {
         cache.remove(time);
     }
 
-    public FormulaGraph buildGraph() {
+    public FormulaGraph buildGraph(TimeType timeType) {
         var formulas = toMap(formulaMapper.selectList(null), DefineFormula::getId);
-        var formulaArgs = formulaArgMapper.selectList(null);
+        var formulaArgs = formulaArgMapper.listByKey(null, timeType, null);
 
         var nodes = new ArrayList<FormulaGraph.Node>();
         var producers = new HashMap<String, List<String>>();
@@ -178,7 +178,7 @@ public class FormulaService implements InitializingBean {
     public String runLuaAll(LocalDateTime time, TimeType timeType) {
         startCache(time);
         var formulaMap = toMap(formulaMapper.selectList(null), DefineFormula::getId);
-        var formulaArgs = formulaArgMapper.selectList(null);
+        var formulaArgs = formulaArgMapper.listByKey(null, timeType, null);
         var nodes = new ConcurrentHashMap<String, List<RunTask>>();
         for (var formulaArg : formulaArgs) {
             var formula = formulaMap.get(formulaArg.getFormulaId());
@@ -259,7 +259,7 @@ public class FormulaService implements InitializingBean {
         var sf = new StringBuffer();
         var latch = new CountDownLatch(schedulable);
         for (var outKey : ready) {
-            submitRun(outKey, nodes, dependents, pending, latch, time, timeType, sf);
+            submitRun(outKey, nodes, dependents, pending, latch, time, sf);
         }
         try {
             latch.await();
@@ -271,12 +271,8 @@ public class FormulaService implements InitializingBean {
     }
 
     private void submitRun(
-            String outKey,
-            Map<String, List<RunTask>> nodes,
-            Map<String, Set<String>> dependents,
-            Map<String, Integer> pending,
-            CountDownLatch latch,
-            LocalDateTime time, TimeType timeType, StringBuffer sf
+            String outKey, Map<String, List<RunTask>> nodes, Map<String, Set<String>> dependents,
+            Map<String, Integer> pending, CountDownLatch latch, LocalDateTime time, StringBuffer sf
     ) {
         Threads.execute(() -> {
             try {
@@ -284,7 +280,7 @@ public class FormulaService implements InitializingBean {
                 for (var task : nodes.get(outKey)) {
                     sb.setLength(0);
                     var formula = task.formula();
-                    runLua(formula, task.formulaArg(), time, timeType, sb);
+                    runLua(formula, task.formulaArg(), time, sb);
                     sf.append("\nformulaId=").append(formula.getId()).append("\n").append(sb);
                 }
             } catch (Exception e) {
@@ -293,7 +289,7 @@ public class FormulaService implements InitializingBean {
                 nodes.remove(outKey);
                 for (var dependent : dependents.getOrDefault(outKey, Set.of())) {
                     if (pending.merge(dependent, -1, Integer::sum) == 0) {
-                        submitRun(dependent, nodes, dependents, pending, latch, time, timeType, sf);
+                        submitRun(dependent, nodes, dependents, pending, latch, time, sf);
                     }
                 }
                 latch.countDown();
@@ -306,23 +302,23 @@ public class FormulaService implements InitializingBean {
 
     public void runLua(
             DefineFormula formula, DefineFormulaArg formulaArg,
-            LocalDateTime time, TimeType timeType, StringBuilder sb
+            LocalDateTime time, StringBuilder sb
     ) {
+        var timeType = formulaArg.getTimeType();
         var outKey = formulaArg.getOutKey();
         var out = findDefine(outKey, timeType);
         if (out == null) {
             return;
         }
         var inKeys = formulaArg.getInKeys(formula.getArgCount());
-        // 所有参数必须不为空，否则不进入计算
-        for (var inKey : inKeys) {
-            if (inKey == null) {
-                return;
-            }
-        }
         try (var L = createLua(time, timeType, sb)) {
             for (int i = 0, argsLength = inKeys.length; i < argsLength; i++) {
                 var measKey = inKeys[i];
+                if (measKey == null) {
+                    // 所有参数必须不为空，否则不进入计算
+                    sb.append("arg").append(i).append(" 未绑定id，跳过计算");
+                    return;
+                }
                 var meas = findDefine(measKey, timeType);
                 var measValue = getByTime(meas, time);
                 // Lua 中依次对应 arg0 ~ argN
@@ -334,6 +330,7 @@ public class FormulaService implements InitializingBean {
             }
             var values = L.eval(formula.getLuaScript());
             if (values.length < 1) {
+                sb.append("无返回值");
                 return;
             }
             var luaValue = values[0];
@@ -341,6 +338,8 @@ public class FormulaService implements InitializingBean {
                 var value = luaValue.toNumber();
                 setByTime(out, time, value, 1);
                 sb.append("return ").append(outKey).append(" = ").append(value).append("\n");
+            } else {
+                sb.append("返回值不是数字，跳过结果设置");
             }
         }
     }
