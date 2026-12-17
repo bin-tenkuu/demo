@@ -1,5 +1,6 @@
 <script setup>
-import {onMounted, reactive, ref} from 'vue'
+import {computed, onMounted, reactive, ref} from 'vue'
+import DateTimePicker from '../components/DateTimePicker.vue'
 
 const timeTypes = ['year', 'month', 'day', 'hour', 'min15']
 
@@ -215,6 +216,155 @@ async function deleteById(item) {
   }
 }
 
+async function get(url, params) {
+  const qs = new URLSearchParams(params).toString()
+  const res = await fetch(`${url}?${qs}`)
+  const text = await res.text()
+  let data = null
+  if (text) {
+    try {
+      data = JSON.parse(text)
+    } catch {
+      data = null
+    }
+  }
+  if (!res.ok) {
+    throw new Error(data?.message || data?.error || `请求失败 (${res.status})`)
+  }
+  if (data && data.code !== undefined && data.code !== 200) {
+    throw new Error(data.message || '请求失败')
+  }
+  return data
+}
+
+const showDataModal = ref(false)
+const dataItem = ref(null)
+const dataForm = reactive({ timeType: 'day', start: '', end: '' })
+const dataLoading = ref(false)
+const dataError = ref('')
+const chartData = ref(null)
+
+function toInputTime(date) {
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+function defaultRange(timeType) {
+  const end = new Date()
+  const start = new Date(end)
+  if (timeType === 'year') start.setFullYear(start.getFullYear() - 1)
+  else if (timeType === 'month') start.setMonth(start.getMonth() - 1)
+  else if (timeType === 'day') start.setDate(start.getDate() - 1)
+  else if (timeType === 'hour') start.setHours(start.getHours() - 1)
+  else start.setHours(start.getHours() - 6)
+  return { start: toInputTime(start), end: toInputTime(end) }
+}
+
+function openData(item) {
+  dataItem.value = item
+  dataForm.timeType = item.timeType
+  const range = defaultRange(item.timeType)
+  dataForm.start = range.start
+  dataForm.end = range.end
+  chartData.value = null
+  dataError.value = ''
+  showDataModal.value = true
+}
+
+function closeDataModal() {
+  showDataModal.value = false
+  dataItem.value = null
+  dataError.value = ''
+  dataLoading.value = false
+}
+
+async function loadChart() {
+  if (!dataItem.value) return
+  if (!dataForm.start || !dataForm.end) {
+    dataError.value = '请选择开始时间和结束时间'
+    return
+  }
+  if (dataForm.start > dataForm.end) {
+    dataError.value = '开始时间不能晚于结束时间'
+    return
+  }
+  dataLoading.value = true
+  dataError.value = ''
+  try {
+    const body = await get('/api/DefineMeas/listByTime', {
+      measKey: dataItem.value.measKey,
+      timeType: dataForm.timeType,
+      start: dataForm.start,
+      end: dataForm.end,
+    })
+    chartData.value = body?.data ?? null
+  } catch (e) {
+    chartData.value = null
+    dataError.value = e.message
+  } finally {
+    dataLoading.value = false
+  }
+}
+
+const chartWidth = 720
+const chartHeight = 320
+const chartPad = { left: 56, right: 20, top: 20, bottom: 48 }
+
+const chart = computed(() => {
+  const data = chartData.value
+  if (!data || !Array.isArray(data.xs) || data.xs.length === 0) return null
+  const xs = data.xs
+  const series = (data.labels ?? []).map((label) => ({
+    name: label.name,
+    values: (label.data ?? []).map((v) => (v === null || v === undefined ? null : Number(v))),
+  }))
+  const allValues = series.flatMap((s) => s.values).filter((v) => v !== null && Number.isFinite(v))
+  if (allValues.length === 0) return null
+  let min = Math.min(...allValues)
+  let max = Math.max(...allValues)
+  if (min === max) {
+    min -= 1
+    max += 1
+  }
+  const plotW = chartWidth - chartPad.left - chartPad.right
+  const plotH = chartHeight - chartPad.top - chartPad.bottom
+  const xAt = (i) => chartPad.left + (xs.length === 1 ? plotW / 2 : (i / (xs.length - 1)) * plotW)
+  const yAt = (v) => chartPad.top + (1 - (v - min) / (max - min)) * plotH
+  const ticks = Array.from({ length: 5 }, (_, i) => {
+    const value = min + ((max - min) * i) / 4
+    return { value, y: yAt(value) }
+  })
+  const xLabels = (() => {
+    if (xs.length <= 8) return xs.map((label, i) => ({ label, x: xAt(i) }))
+    const step = Math.ceil((xs.length - 1) / 7)
+    const result = []
+    for (let i = 0; i < xs.length; i += step) result.push({ label: xs[i], x: xAt(i) })
+    const last = { label: xs[xs.length - 1], x: xAt(xs.length - 1) }
+    if (result[result.length - 1].x !== last.x) result.push(last)
+    return result
+  })()
+  const lines = series.map((s) => {
+    const segments = []
+    let current = []
+    s.values.forEach((v, i) => {
+      if (v === null || !Number.isFinite(v)) {
+        if (current.length) segments.push(current)
+        current = []
+      } else {
+        current.push({ x: xAt(i), y: yAt(v), value: v, label: xs[i] })
+      }
+    })
+    if (current.length) segments.push(current)
+    return { name: s.name, segments }
+  })
+  return { xs, ticks, xLabels, lines, plotW, plotH, plotLeft: chartPad.left, plotTop: chartPad.top }
+})
+
+function formatValue(v) {
+  if (Math.abs(v) >= 1000 || Math.abs(v) < 0.01) return v.toExponential(2)
+  return Number(v.toFixed(3))
+}
+
 onMounted(() => load(1))
 </script>
 
@@ -275,6 +425,7 @@ onMounted(() => load(1))
             <td>{{ item.historyIdName }}</td>
             <td>
               <div class="row actions">
+                <button @click="openData(item)">查看数据</button>
                 <button @click="openEdit(item)">编辑</button>
                 <button @click="deleteByIdAndType(item)">删除本类型</button>
                 <button @click="deleteById(item)">删除全部</button>
@@ -381,6 +532,88 @@ onMounted(() => load(1))
         </div>
       </div>
     </div>
+
+    <div v-if="showDataModal" class="modal-mask" @click.self="closeDataModal">
+      <div class="modal" style="width: 800px">
+        <div class="modal-header">
+          <h3>查看数据 - {{ dataItem?.measKey }}</h3>
+          <button @click="closeDataModal">关闭</button>
+        </div>
+        <div class="toolbar">
+          <DateTimePicker v-model="dataForm.start" />
+          <span class="muted">至</span>
+          <DateTimePicker v-model="dataForm.end" />
+          <button class="primary" :disabled="dataLoading" @click="loadChart">
+            {{ dataLoading ? '加载中...' : '确定' }}
+          </button>
+        </div>
+        <div v-if="dataError" class="error">{{ dataError }}</div>
+        <div v-if="chart" class="chart-wrap">
+          <svg :viewBox="`0 0 ${chartWidth} ${chartHeight}`" class="chart-svg">
+            <line
+              v-for="tick in chart.ticks"
+              :key="`grid-${tick.y}`"
+              :x1="chart.plotLeft"
+              :x2="chart.plotLeft + chart.plotW"
+              :y1="tick.y"
+              :y2="tick.y"
+              stroke="#e5e7eb"
+            />
+            <text
+              v-for="tick in chart.ticks"
+              :key="`tick-${tick.y}`"
+              :x="chart.plotLeft - 8"
+              :y="tick.y + 4"
+              text-anchor="end"
+              font-size="11"
+              fill="#6b7280"
+            >
+              {{ formatValue(tick.value) }}
+            </text>
+            <line
+              :x1="chart.plotLeft"
+              :x2="chart.plotLeft + chart.plotW"
+              :y1="chart.plotTop"
+              :y2="chart.plotTop + chart.plotH"
+              stroke="#9ca3af"
+            />
+            <text
+              v-for="xLabel in chart.xLabels"
+              :key="`x-${xLabel.x}`"
+              :x="xLabel.x"
+              :y="chart.plotTop + chart.plotH + 18"
+              text-anchor="middle"
+              font-size="11"
+              fill="#6b7280"
+            >
+              {{ xLabel.label }}
+            </text>
+            <g v-for="line in chart.lines" :key="line.name">
+              <template v-for="(segment, si) in line.segments" :key="si">
+                <polyline
+                  v-if="segment.length > 1"
+                  :points="segment.map((p) => `${p.x},${p.y}`).join(' ')"
+                  fill="none"
+                  stroke="#4f46e5"
+                  stroke-width="2"
+                />
+                <circle
+                  v-for="(p, pi) in segment"
+                  :key="pi"
+                  :cx="p.x"
+                  :cy="p.y"
+                  r="3"
+                  fill="#4f46e5"
+                >
+                  <title>{{ p.label }}: {{ p.value }}</title>
+                </circle>
+              </template>
+            </g>
+          </svg>
+        </div>
+        <p v-else-if="!dataLoading && !dataError" class="muted">暂无数据</p>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -453,5 +686,15 @@ onMounted(() => load(1))
 .modal-actions {
   margin-top: 16px;
   margin-bottom: 0;
+}
+
+.chart-wrap {
+  margin-top: 12px;
+}
+
+.chart-svg {
+  width: 100%;
+  height: auto;
+  display: block;
 }
 </style>

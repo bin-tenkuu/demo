@@ -394,4 +394,5 @@ onMounted(() => load(1))
   margin-top: 16px;
   margin-bottom: 0;
 }
+
 </style>

@@ -16,4 +16,5 @@ public interface DefineFormulaArgMapper extends BaseMapper<DefineFormulaArg> {
 
     List<DefineFormulaArg> listByFormulaId(@Param("formulaId") Long id);
 
+    void deleteByFormulaId(@Param("formulaId") Long id);
 }

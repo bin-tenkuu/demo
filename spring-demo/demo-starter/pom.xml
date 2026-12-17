@@ -78,6 +78,30 @@
             <version>3.46.0.0</version>
         </dependency>
         <!-- endregion -->
+        <!-- region Lua Engine -->
+        <dependency>
+            <groupId>party.iroiro.luajava</groupId>
+            <artifactId>luajava</artifactId>
+            <version>4.2.0</version>
+        </dependency>
+        <!-- <dependency>
+            <groupId>party.iroiro.luajava</groupId>
+            <artifactId>luaj</artifactId>
+            <version>4.2.0</version>
+        </dependency> -->
+        <dependency>
+            <groupId>party.iroiro.luajava</groupId>
+            <artifactId>luajit</artifactId>
+            <version>4.2.0</version>
+        </dependency>
+        <dependency>
+            <groupId>party.iroiro.luajava</groupId>
+            <artifactId>luajit-platform</artifactId>
+            <version>4.2.0</version>
+            <classifier>natives-desktop</classifier>
+            <scope>runtime</scope>
+        </dependency>
+        <!-- endregion -->
     </dependencies>
 
     <build>

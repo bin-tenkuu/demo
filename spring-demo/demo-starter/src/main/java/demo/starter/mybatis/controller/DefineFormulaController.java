@@ -5,7 +5,9 @@ import demo.starter.mybatis.entity.DefineFormula;
 import demo.starter.mybatis.entity.DefineFormulaArg;
 import demo.starter.mybatis.mapper.DefineFormulaArgMapper;
 import demo.starter.mybatis.mapper.DefineFormulaMapper;
+import demo.starter.mybatis.model.DefineFormulaArgRun;
 import demo.starter.mybatis.query.DefineFormulaQuery;
+import demo.starter.mybatis.repository.FormulaService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -25,6 +27,7 @@ import java.util.List;
 public class DefineFormulaController {
     private final DefineFormulaMapper mapper;
     private final DefineFormulaArgMapper argMapper;
+    private final FormulaService formulaService;
 
     @Operation(summary = "公式-查询")
     @PostMapping("/page")
@@ -35,23 +38,36 @@ public class DefineFormulaController {
 
     @Operation(summary = "公式-新增")
     @PostMapping("/insert")
-    public ResultModel<?> insert(@RequestBody @Valid DefineFormula measDefine) {
-        mapper.insert(measDefine);
+    public ResultModel<?> insert(@RequestBody @Valid DefineFormula formula) {
+        mapper.insert(formula);
         return ResultModel.success();
     }
 
     @Operation(summary = "公式-修改")
     @PostMapping("/updateByIdAndType")
-    public ResultModel<?> updateByIdAndType(@RequestBody @Valid DefineFormula measDefine) {
-        mapper.updateById(measDefine);
+    public ResultModel<?> updateByIdAndType(@RequestBody @Valid DefineFormula formula) {
+        mapper.updateById(formula);
         return ResultModel.success();
     }
 
     @Operation(summary = "公式-删除")
     @PostMapping("/deleteById")
-    public ResultModel<?> deleteById(@RequestBody DefineFormula measDefine) {
-        mapper.deleteById(measDefine.getId());
+    public ResultModel<?> deleteById(@RequestBody DefineFormula formula) {
+        mapper.deleteById(formula.getId());
+        argMapper.deleteById(formula.getId());
         return ResultModel.success();
+    }
+
+    @Operation(summary = "公式-调试运行")
+    @PostMapping("/debug-run")
+    public ResultModel<String> debugRun(@RequestBody DefineFormulaArgRun argRun) {
+        var sb = new StringBuilder();
+        var formulaArg = argRun.getFormulaArg();
+        var timeType = argRun.getTimeType();
+        var formula = mapper.selectById(formulaArg.getFormulaId());
+        var curr = timeType.truncatedTo(argRun.getTime());
+        formulaService.runLua(formula, formulaArg, curr, timeType, sb);
+        return ResultModel.success(sb.toString());
     }
 
     @Operation(summary = "参数-查询")
@@ -74,4 +90,12 @@ public class DefineFormulaController {
         argMapper.updateById(arg);
         return ResultModel.success();
     }
+
+    @Operation(summary = "参数-删除")
+    @PostMapping("/arg/deleteById")
+    public ResultModel<?> argDeleteById(@RequestBody DefineFormulaArg arg) {
+        argMapper.deleteById(arg.getId());
+        return ResultModel.success();
+    }
+
 }

@@ -2,10 +2,12 @@
 import {computed, onMounted, reactive, ref} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import SearchSelect from '../components/SearchSelect.vue'
+import DateTimePicker from '../components/DateTimePicker.vue'
 
 const route = useRoute()
 const router = useRouter()
 const inKeyKeys = Array.from({ length: 10 }, (_, i) => `inKey${i}`)
+const timeTypes = ['year', 'month', 'day', 'hour', 'min15']
 
 const formulaId = computed(() => route.params.formulaId)
 const formulaDescription = computed(() => route.query.description || '')
@@ -162,6 +164,16 @@ function buildFormPayload() {
 }
 
 async function save() {
+  if (!String(form.outKey ?? '').trim()) {
+    error.value = '输出 Key 不能为空'
+    return
+  }
+  for (const idx of visibleInKeyIndices.value) {
+    if (!String(form[`inKey${idx}`] ?? '').trim()) {
+      error.value = `输入 Key ${idx} 不能为空`
+      return
+    }
+  }
   saving.value = true
   error.value = ''
   try {
@@ -180,7 +192,7 @@ async function save() {
 }
 
 async function deleteById(item) {
-  if (!window.confirm(`确定删除参数绑定 ${item.id} 吗？`)) return
+  if (!window.confirm(`确定删除参数绑定 ${item.outKey} 吗？`)) return
   error.value = ''
   try {
     await post('/api/DefineFormula/arg/deleteById', { id: item.id })
@@ -192,6 +204,71 @@ async function deleteById(item) {
 
 function backToList() {
   router.push({ name: 'formula-define' })
+}
+
+const showDebugModal = ref(false)
+const debugItem = ref(null)
+const debugForm = reactive({ timeType: 'day', time: '' })
+const debugResult = ref('')
+const debugError = ref('')
+const debugRunning = ref(false)
+
+function pad2(n) {
+  return String(n).padStart(2, '0')
+}
+
+function toInputTime(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
+}
+
+function defaultTime(timeType) {
+  const start = new Date()
+  if (timeType === 'year') start.setFullYear(start.getFullYear() - 1)
+  else if (timeType === 'month') start.setMonth(start.getMonth() - 1)
+  else if (timeType === 'day') start.setDate(start.getDate() - 1)
+  else if (timeType === 'hour') start.setHours(start.getHours() - 1)
+  else start.setHours(start.getHours() - 1)
+  return toInputTime(start)
+}
+
+function openDebug(item) {
+  debugItem.value = item
+  debugForm.timeType = 'day'
+  debugForm.time = defaultTime(debugForm.timeType)
+  debugResult.value = ''
+  debugError.value = ''
+  showDebugModal.value = true
+}
+
+function closeDebug() {
+  showDebugModal.value = false
+  debugItem.value = null
+  debugResult.value = ''
+  debugError.value = ''
+}
+
+async function runDebug() {
+  if (!debugItem.value) return
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(debugForm.time)) {
+    debugError.value = '时间格式应为 yyyy-MM-dd HH:mm:ss'
+    debugResult.value = ''
+    return
+  }
+  debugRunning.value = true
+  debugError.value = ''
+  debugResult.value = ''
+  try {
+    const body = await post('/api/DefineFormula/debug-run', {
+      formulaArg: debugItem.value,
+      timeType: debugForm.timeType,
+      time: debugForm.time,
+    })
+    debugResult.value = body?.data ?? ''
+  } catch (e) {
+    debugError.value = e.message
+  } finally {
+    debugRunning.value = false
+  }
 }
 
 onMounted(load)
@@ -215,7 +292,6 @@ onMounted(load)
       <table v-else>
         <thead>
           <tr>
-            <th>ID</th>
             <th>输出 Key</th>
             <th v-for="idx in visibleInKeyIndices" :key="idx">输入 Key {{ idx }}</th>
             <th>操作</th>
@@ -223,18 +299,18 @@ onMounted(load)
         </thead>
         <tbody>
           <tr v-for="item in list" :key="item.id">
-            <td>{{ item.id }}</td>
             <td>{{ item.outKey }}</td>
             <td v-for="idx in visibleInKeyIndices" :key="idx">{{ item[`inKey${idx}`] }}</td>
             <td>
               <div class="row actions">
                 <button @click="openEdit(item)">编辑</button>
+                <button @click="openDebug(item)">调试运行</button>
                 <button @click="deleteById(item)">删除</button>
               </div>
             </td>
           </tr>
           <tr v-if="list.length === 0">
-            <td :colspan="visibleInKeyIndices.length + 3" class="muted">暂无数据</td>
+            <td :colspan="visibleInKeyIndices.length + 2" class="muted">暂无数据</td>
           </tr>
         </tbody>
       </table>
@@ -248,7 +324,7 @@ onMounted(load)
         </div>
         <div class="form-rows">
           <div class="form-row">
-            <span class="form-label">输出 Key</span>
+            <span class="form-label">输出 Key *</span>
             <SearchSelect
               v-model="form.outKey"
               :options="outKeyOptions"
@@ -256,7 +332,7 @@ onMounted(load)
             />
           </div>
           <div v-for="idx in visibleInKeyIndices" :key="idx" class="form-row">
-            <span class="form-label">输入 Key {{ idx }}</span>
+            <span class="form-label">输入 Key {{ idx }} *</span>
             <SearchSelect
               v-model="form[`inKey${idx}`]"
               :options="inKeyOptions"
@@ -270,6 +346,34 @@ onMounted(load)
             {{ saving ? '保存中...' : editing ? '保存修改' : '确认新增' }}
           </button>
           <button :disabled="saving" @click="closeModal">取消</button>
+        </div>
+      </div>
+    </div>
+    <div v-if="showDebugModal" class="modal-mask" @click.self="closeDebug">
+      <div class="modal">
+        <div class="modal-header">
+          <h3>调试运行</h3>
+          <button @click="closeDebug">关闭</button>
+        </div>
+        <div class="form-rows">
+          <div class="form-row">
+            <span class="form-label">时间尺度</span>
+            <select v-model="debugForm.timeType">
+              <option v-for="type in timeTypes" :key="type" :value="type">{{ type }}</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <span class="form-label">时间 *</span>
+            <DateTimePicker v-model="debugForm.time" />
+          </div>
+        </div>
+        <div v-if="debugError" class="error">{{ debugError }}</div>
+        <div v-if="debugResult" class="debug-result">{{ debugResult }}</div>
+        <div class="toolbar modal-actions">
+          <button class="primary" :disabled="debugRunning" @click="runDebug">
+            {{ debugRunning ? '运行中...' : '确定' }}
+          </button>
+          <button :disabled="debugRunning" @click="closeDebug">取消</button>
         </div>
       </div>
     </div>
@@ -341,5 +445,17 @@ onMounted(load)
 .modal-actions {
   margin-top: 16px;
   margin-bottom: 0;
+}
+
+.debug-result {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #f3f4f6;
+  color: #111827;
+  font-size: 13px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 </style>

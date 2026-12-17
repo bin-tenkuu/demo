@@ -54,4 +54,33 @@ public class DefineFormula {
     private String arg8;
     @TableField("arg9")
     private String arg9;
+
+    public String[] getArgs() {
+        var arr = new String[argCount + 1];
+        switch (argCount) {
+            case 9:
+                arr[9] = arg9;
+            case 8:
+                arr[8] = arg8;
+            case 7:
+                arr[7] = arg7;
+            case 6:
+                arr[6] = arg6;
+            case 5:
+                arr[5] = arg5;
+            case 4:
+                arr[4] = arg4;
+            case 3:
+                arr[3] = arg3;
+            case 2:
+                arr[2] = arg2;
+            case 1:
+                arr[1] = arg1;
+            case 0:
+                arr[0] = arg0;
+            default:
+                break;
+        }
+        return arr;
+    }
 }

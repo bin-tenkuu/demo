@@ -3,7 +3,6 @@ package demo.starter.mybatis.entity;
 import lombok.Getter;
 import lombok.Setter;
 
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
@@ -15,6 +14,6 @@ import java.time.LocalDateTime;
 public class TimedMeasValue {
     private LocalDateTime time;
     private String id;
-    private BigDecimal value;
-    private Integer quality;
+    private double value;
+    private int quality;
 }

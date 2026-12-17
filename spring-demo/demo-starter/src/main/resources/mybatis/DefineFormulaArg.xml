@@ -9,4 +9,10 @@
         from define_formula_arg
         where formula_id = #{formulaId}
     </select>
+
+    <delete id="deleteByFormulaId">
+        delete
+        from define_formula_arg
+        where formula_id = #{formulaId}
+    </delete>
 </mapper>

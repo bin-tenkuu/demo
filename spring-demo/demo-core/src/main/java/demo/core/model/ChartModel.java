@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 
+import java.text.NumberFormat;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -36,6 +37,14 @@ public class ChartModel {
 
     public void add(String name, Collection<?> data) {
         labels.add(new ChartData(name, new ArrayList<>(data)));
+    }
+
+    public void add(String name, Collection<?> data, NumberFormat format) {
+        var list = new ArrayList<String>(data.size());
+        for (var o : data) {
+            list.add(format.format(o));
+        }
+        labels.add(new ChartData(name, list));
     }
 
     public void add(Map<String, ? extends Collection<?>> map) {

@@ -71,20 +71,18 @@
         ${ew.customSqlSegment}
     </select>
 
+    <select id="listById" resultType="demo.starter.mybatis.entity.DefineMeas">
+        select
+        <include refid="Base_Column_List"/>
+        from define_meas
+        where meas_key = #{measKey}
+    </select>
+
     <select id="selectByIdAndType" resultType="demo.starter.mybatis.entity.DefineMeas">
         select
         <include refid="Base_Column_List"/>
         from define_meas
         where meas_key = #{measKey}
-          and time_type = #{timeType}
-    </select>
-
-    <select id="selectByTableAndType" resultType="demo.starter.mybatis.entity.DefineMeas">
-        select
-        <include refid="Base_Column_List"/>
-        from define_meas
-        where table_no = #{tableNo}
-          and column_no = #{columnNo}
           and time_type = #{timeType}
     </select>
 
@@ -104,7 +102,7 @@
     ) values (
         #{time}
         <if test="define.historyIdName != null">
-            ,#{id}
+            ,#{define.measKey}
         </if>
         ) on conflict DO NOTHING
     </insert>
@@ -117,7 +115,7 @@
         </if>
         where ${define.historyTimeName}<!--@sql ts--> = #{time}
         <if test="define.historyIdName != null">
-            and ${define.historyIdName}<!--@sql v_00--> = #{id}
+            and ${define.historyIdName}<!--@sql v_00--> = #{define.measKey}
         </if>
     </update>
 
@@ -129,5 +127,11 @@
             except select distinct out_key
             from define_formula_arg
         </if>
+    </select>
+
+    <select id="selectAll" resultType="demo.starter.mybatis.entity.DefineMeas">
+        select
+        <include refid="Base_Column_List"/>
+        from define_meas
     </select>
 </mapper>

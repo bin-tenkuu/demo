@@ -8,6 +8,7 @@ import demo.core.enums.TimeType;
 import demo.starter.mybatis.entity.DefineMeas;
 import demo.starter.mybatis.entity.TimedMeasValue;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.session.ResultHandler;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -32,16 +33,9 @@ public interface DefineMeasMapper extends Mapper<DefineMeas> {
     <P extends IPage<DefineMeas>>
     P selectPage(P page, @Param(Constants.WRAPPER) Wrapper<DefineMeas> queryWrapper);
 
-    DefineMeas selectByIdAndType(
-            @Param("measKey") String measKey,
-            @Param("timeType") TimeType timeType
-    );
+    List<DefineMeas> listById(@Param("measKey") String measKey);
 
-    DefineMeas selectByTableAndType(
-            @Param("tableNo") Integer tableNo,
-            @Param("columnNo") Integer columnNo,
-            @Param("timeType") TimeType timeType
-    );
+    DefineMeas selectByIdAndType(@Param("measKey") String measKey, @Param("timeType") TimeType timeType);
 
     List<TimedMeasValue> listTimedMeasValueSql(
             @Param("table") String table, @Param("column") String column,
@@ -51,16 +45,16 @@ public interface DefineMeasMapper extends Mapper<DefineMeas> {
     /// 保证采样表有对应行
     void insertTimedMeasValueSql(
             @Param("define") DefineMeas defineMeas,
-            @Param("time") LocalDateTime time,
-            @Param("id") String id
+            @Param("time") LocalDateTime time
     );
 
     /// 更新数据到对应行
     void updateTimedMeasValueSql(
             @Param("define") DefineMeas defineMeas,
             @Param("time") LocalDateTime time,
-            @Param("id") String id,
-            @Param("value") Double value,
-            @Param("quality") Integer quality
+            @Param("value") double value,
+            @Param("quality") int quality
     );
+
+    void selectAll(ResultHandler<DefineMeas> handler);
 }
