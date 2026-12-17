@@ -319,13 +319,18 @@ public class FormulaService implements InitializingBean {
                     sb.append("arg").append(i).append(" 未绑定id，跳过计算");
                     return;
                 }
+                var argN = "arg" + i;
+                LuaUtil.set(L, "meas" + i, measKey);
                 var meas = findDefine(measKey, timeType);
+                if (Boolean.TRUE.equals(meas.getOtherMeas())) {
+                    // 其他系统的数据一般需要其他取数方式，需要专门定义lua方法来单独获取
+                    sb.append(argN).append(": ").append(measKey).append(" = <otherSystem>").append("\n");
+                    continue;
+                }
                 var measValue = getByTime(meas, time);
                 // Lua 中依次对应 arg0 ~ argN
                 var value1 = measValue.getValue();
-                var argN = "arg" + i;
                 LuaUtil.set(L, argN, value1);
-                LuaUtil.set(L, "meas" + i, measKey);
                 sb.append(argN).append(": ").append(measKey).append(" = ").append(value1).append("\n");
             }
             var values = L.eval(formula.getLuaScript());

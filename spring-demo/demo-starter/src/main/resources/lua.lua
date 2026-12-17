@@ -31,6 +31,7 @@ function getData(measKey)
 end
 
 ---@type number 当公式有 inKeyN 参数时，脚本里会有对应的 argN 值
+--- 当测点来自其他系统时，需要使用自定义函数取值，没有 argN 变量
 arg0 = 0.0
 
 ---@type string 当公式有 inKeyN 参数时，脚本里会有对应的 measN 值
