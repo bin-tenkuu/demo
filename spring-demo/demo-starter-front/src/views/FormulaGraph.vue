@@ -21,10 +21,15 @@ const error = ref('')
 const scale = ref(1)
 const selectedId = ref('')
 const timeType = ref('day')
+const runLoading = ref(false)
+const runError = ref('')
+const runValues = ref({})
 
 async function load() {
   loading.value = true
   error.value = ''
+  runError.value = ''
+  runValues.value = {}
   try {
     const res = await fetch(`/api/DefineFormula/graph?timeType=${encodeURIComponent(timeType.value)}`)
     const body = await res.json()
@@ -42,12 +47,63 @@ async function load() {
   }
 }
 
+function pad2(n) {
+  return String(n).padStart(2, '0')
+}
+
+function toInputTime(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
+}
+
+function defaultTime(type) {
+  const start = new Date()
+  if (type === 'year') start.setFullYear(start.getFullYear() - 1)
+  else if (type === 'month') start.setMonth(start.getMonth() - 1)
+  else if (type === 'day') start.setDate(start.getDate() - 1)
+  else start.setHours(start.getHours() - 1)
+  return toInputTime(start)
+}
+
+async function runAll() {
+  runLoading.value = true
+  runError.value = ''
+  try {
+    const res = await fetch('/api/DefineFormula/run', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        timeType: timeType.value,
+        time: defaultTime(timeType.value),
+      }),
+    })
+    const body = await res.json()
+    if (!res.ok) throw new Error(body?.message || `请求失败 (${res.status})`)
+    if (body?.code !== undefined && body.code !== 200) throw new Error(body.message || '请求失败')
+    runValues.value = body?.data?.cache ?? {}
+  } catch (e) {
+    runValues.value = {}
+    runError.value = e.message
+  } finally {
+    runLoading.value = false
+  }
+}
+
+function hasValue(key) {
+  return key != null && Object.prototype.hasOwnProperty.call(runValues.value, key)
+}
+
+function formatValue(value) {
+  if (typeof value !== 'number') return String(value ?? '')
+  if (Number.isInteger(value)) return String(value)
+  return value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')
+}
+
 function inputCount(node) {
   return Math.max((node.inKeys ?? []).length, 1)
 }
 
 function nodeHeight(node) {
-  return Math.max(60, HEADER_H + inputCount(node) * IN_ROW_H + 12)
+  return Math.max(72, HEADER_H + inputCount(node) * IN_ROW_H + 12)
 }
 
 function inputRowY(node, index) {
@@ -220,7 +276,10 @@ onMounted(load)
           <option v-for="type in timeTypes" :key="type" :value="type">{{ type }}</option>
         </select>
       </label>
-      <button :disabled="loading" @click="load">刷新</button>
+      <button :disabled="loading || runLoading" @click="load">刷新</button>
+      <button :disabled="loading || runLoading || nodes.length === 0" @click="runAll">
+        {{ runLoading ? '运行中...' : '运行全部' }}
+      </button>
       <button :disabled="scale <= 0.4" @click="zoom(-0.1)">缩小</button>
       <button :disabled="scale >= 2" @click="zoom(0.1)">放大</button>
       <button @click="resetZoom">重置缩放</button>
@@ -229,6 +288,7 @@ onMounted(load)
     </div>
 
     <p v-if="error" class="error">{{ error }}</p>
+    <p v-if="runError" class="error">{{ runError }}</p>
     <p v-if="loading" class="muted">加载中...</p>
 
     <div v-else-if="nodes.length === 0" class="muted">暂无公式参数绑定数据</div>
@@ -313,7 +373,16 @@ onMounted(load)
             <template v-if="(node.inKeys ?? []).length > 0">
               <g v-for="(key, idx) in node.inKeys" :key="idx">
                 <text :x="node.x + 10" :y="inputRowY(node, idx) + 4" class="in-line">
-                  {{ key || '未绑定' }}
+                  {{ truncate(key || '未绑定', 16) }}
+                </text>
+                <text
+                  v-if="hasValue(key)"
+                  :x="node.x + node.w - OUT_PANE_W - 8"
+                  :y="inputRowY(node, idx) + 4"
+                  text-anchor="end"
+                  class="in-value"
+                >
+                  {{ formatValue(runValues[key]) }}
                 </text>
                 <circle
                   :cx="node.x"
@@ -329,7 +398,7 @@ onMounted(load)
 
             <text
               :x="node.x + node.w - 10"
-              :y="outputPortY(node) - 4"
+              :y="outputPortY(node) - 12"
               text-anchor="end"
               class="out-label"
             >
@@ -337,11 +406,20 @@ onMounted(load)
             </text>
             <text
               :x="node.x + node.w - 10"
-              :y="outputPortY(node) + 12"
+              :y="outputPortY(node) + 2"
               text-anchor="end"
               class="out-key"
             >
               {{ truncate(node.outKey || '未绑定', 12) }}
+            </text>
+            <text
+              v-if="hasValue(node.outKey)"
+              :x="node.x + node.w - 10"
+              :y="outputPortY(node) + 18"
+              text-anchor="end"
+              class="out-value"
+            >
+              {{ formatValue(runValues[node.outKey]) }}
             </text>
             <circle
               :cx="node.x + node.w"
@@ -360,10 +438,14 @@ onMounted(load)
         <div class="detail-row"><span>参数数量</span>{{ selectedNode.argCount }}</div>
         <div class="detail-row"><span>输出 Key</span>{{ selectedNode.outKey || '未绑定' }}</div>
         <div class="detail-row">
+          <span>输出值</span>
+          {{ hasValue(selectedNode.outKey) ? formatValue(runValues[selectedNode.outKey]) : '-' }}
+        </div>
+        <div class="detail-row">
           <span>输入 Key</span>
           <ul class="detail-list">
             <li v-for="(key, idx) in selectedNode.inKeys" :key="idx">
-              {{ key || '未绑定' }}
+              {{ key || '未绑定' }}<template v-if="hasValue(key)"> = {{ formatValue(runValues[key]) }}</template>
             </li>
           </ul>
         </div>
@@ -446,6 +528,12 @@ onMounted(load)
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
+.in-value {
+  font-size: 11px;
+  fill: #059669;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
 .arg-tag {
   fill: #b45309;
   font-size: 10px;
@@ -460,6 +548,13 @@ onMounted(load)
   font-size: 12px;
   font-weight: 600;
   fill: #1d4ed8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.out-value {
+  font-size: 12px;
+  font-weight: 600;
+  fill: #059669;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 

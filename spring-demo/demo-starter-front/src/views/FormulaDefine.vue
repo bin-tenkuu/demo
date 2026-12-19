@@ -219,8 +219,17 @@ function openArgs(item) {
 const showRunModal = ref(false)
 const runForm = reactive({ timeType: 'day', time: '' })
 const runLog = ref('')
+const runValues = ref({})
 const runError = ref('')
 const running = ref(false)
+
+const runEntries = computed(() => Object.entries(runValues.value))
+
+function formatValue(value) {
+  if (typeof value !== 'number') return String(value ?? '')
+  if (Number.isInteger(value)) return String(value)
+  return value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')
+}
 
 function pad2(n) {
   return String(n).padStart(2, '0')
@@ -243,6 +252,7 @@ function openRunAll() {
   runForm.timeType = 'day'
   runForm.time = defaultTime(runForm.timeType)
   runLog.value = ''
+  runValues.value = {}
   runError.value = ''
   showRunModal.value = true
 }
@@ -250,6 +260,7 @@ function openRunAll() {
 function closeRunAll() {
   showRunModal.value = false
   runLog.value = ''
+  runValues.value = {}
   runError.value = ''
 }
 
@@ -262,12 +273,14 @@ async function runAll() {
   running.value = true
   runError.value = ''
   runLog.value = ''
+  runValues.value = {}
   try {
     const body = await post('/api/DefineFormula/run', {
       timeType: runForm.timeType,
       time: runForm.time,
     })
-    runLog.value = body?.data ?? ''
+    runLog.value = body?.data?.log ?? ''
+    runValues.value = body?.data?.cache ?? {}
   } catch (e) {
     runError.value = e.message
   } finally {
@@ -448,6 +461,13 @@ onMounted(() => load(1))
           </label>
         </div>
         <div v-if="runError" class="error">{{ runError }}</div>
+        <div v-if="runEntries.length" class="run-result">
+          <div class="run-result-title">计算结果</div>
+          <div v-for="[key, value] in runEntries" :key="key" class="run-result-row">
+            <span class="run-result-key">{{ key }}</span>
+            <span class="run-result-value">{{ formatValue(value) }}</span>
+          </div>
+        </div>
         <div v-if="runLog" class="run-log">{{ runLog }}</div>
         <div class="toolbar modal-actions">
           <button class="primary" :disabled="running" @click="runAll">
@@ -566,6 +586,46 @@ onMounted(() => load(1))
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.run-result {
+  margin-top: 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.run-result-title {
+  padding: 6px 12px;
+  background: #f9fafb;
+  border-bottom: 1px solid #e5e7eb;
+  color: #374151;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.run-result-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 12px;
+  font-size: 13px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.run-result-row + .run-result-row {
+  border-top: 1px solid #f3f4f6;
+}
+
+.run-result-key {
+  color: #1f2937;
+  word-break: break-all;
+}
+
+.run-result-value {
+  color: #059669;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 </style>

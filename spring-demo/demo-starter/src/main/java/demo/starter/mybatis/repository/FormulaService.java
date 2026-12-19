@@ -254,7 +254,9 @@ public class FormulaService implements InitializingBean {
         var future = Threads.runAsync(() -> runLua(task, time))
                 .orTimeout(10, TimeUnit.SECONDS)
                 .whenComplete((r, e) -> {
-                    task.running = false;
+                    if (e != null) {
+                        task.running = false;
+                    }
                     queue.add(argId);
                 });
         futureMap.put(argId, future);
@@ -265,15 +267,12 @@ public class FormulaService implements InitializingBean {
         if (formula == null) {
             return null;
         }
-        int argCount = formula.getArgCount();
-        var outKey = formulaArg.getOutKey();
-        if (outKey == null) {
+        if (formulaArg.getOutKey() == null) {
             return null;
         }
-        var id = formula.getId();
         var task = newTask(formula, formulaArg, cache);
-        task.sb.append("\n").append(id).append("-").append(outKey).append(":\n");
         var inKeys = task.inKeys;
+        int argCount = formula.getArgCount();
         for (var i = 0; i < argCount; i++) {
             var inKey = formulaArg.getInKey(i);
             // 所有参数必须不为空，否则不进入计算
@@ -312,7 +311,9 @@ public class FormulaService implements InitializingBean {
     }
 
     private static RunTask newTask(DefineFormula formula, DefineFormulaArg formulaArg, Cache cache) {
-        return new RunTask(formula, formulaArg, cache, new HashSet<>(), new StringBuilder());
+        var task = new RunTask(formula, formulaArg, cache, new HashSet<>(), new StringBuilder());
+        task.sb.append("\n").append(formula.getId()).append("-").append(formulaArg.getOutKey()).append(":\n");
+        return task;
     }
 
     public static final class Cache extends ConcurrentHashMap<String, Double> {
