@@ -59,18 +59,23 @@ public class FormulaService implements InitializingBean {
         var formulas = toMap(formulaMapper.selectList(null), DefineFormula::getId);
         var formulaArgs = formulaArgMapper.listByKey(null, timeType, null);
 
-        var nodes = new ArrayList<FormulaGraph.Node>();
-        var producers = new HashMap<String, List<String>>();
+        var nodes = new ArrayList<FormulaGraph.Node>(formulaArgs.size());
+        // outKey 在定义阶段保证唯一，因此一个 outKey 只对应一个公式节点
+        var producers = new HashMap<String, String>(formulaArgs.size());
         for (var arg : formulaArgs) {
             var formula = formulas.get(arg.getFormulaId());
             if (formula == null) {
                 continue;
             }
             int argCount = formula.getArgCount();
-            var inKeyList = new ArrayList<String>(argCount);
-            for (var i = 0; i < argCount; i++) {
+            // 只保留类型为测温点 Key 的输入参数
+            var inKeys = new ArrayList<String>();
+            for (int i = 0; i < argCount; i++) {
+                if (formula.getType(i) != DefineFormula.TYPE_MEAS_KEY) {
+                    continue;
+                }
                 var inKey = arg.getInKey(i);
-                inKeyList.add(inKey == null || inKey.isBlank() ? null : inKey);
+                inKeys.add(inKey == null || inKey.isBlank() ? null : inKey);
             }
             var nodeId = "formula-" + arg.getId();
             nodes.add(new FormulaGraph.Node(
@@ -80,32 +85,25 @@ public class FormulaService implements InitializingBean {
                     formula.getDescription(),
                     argCount,
                     arg.getOutKey(),
-                    inKeyList
+                    inKeys
             ));
-            var outKey = arg.getOutKey();
-            producers.computeIfAbsent(outKey, k -> new ArrayList<>()).add(nodeId);
+            producers.put(arg.getOutKey(), nodeId);
         }
 
         // 公式输出 Key 与其它公式输入 Key 相同则建立依赖连线
         var edges = new ArrayList<FormulaGraph.Edge>();
-        for (var arg : formulaArgs) {
-            var formula = formulas.get(arg.getFormulaId());
-            if (formula == null) {
-                continue;
-            }
-            var targetId = "formula-" + arg.getId();
-            int argCount = formula.getArgCount();
-            for (var i = 0; i < argCount; i++) {
-                var inKey = arg.getInKey(i);
-                if (inKey == null || inKey.isBlank()) {
+        for (var node : nodes) {
+            var inKeys = node.inKeys();
+            for (int i = 0; i < inKeys.size(); i++) {
+                var key = inKeys.get(i);
+                if (key == null) {
                     continue;
                 }
-                for (var fromId : producers.getOrDefault(inKey, List.of())) {
-                    if (fromId.equals(targetId)) {
-                        continue;
-                    }
-                    edges.add(new FormulaGraph.Edge(fromId, targetId, inKey, i));
+                var fromId = producers.get(key);
+                if (fromId == null || fromId.equals(node.id())) {
+                    continue;
                 }
+                edges.add(new FormulaGraph.Edge(fromId, node.id(), key, i));
             }
         }
 
@@ -163,7 +161,7 @@ public class FormulaService implements InitializingBean {
         }
     }
 
-    public String runLuaAll(LocalDateTime time, TimeType timeType) {
+    public String runLuaAll(LocalDateTime time, TimeType timeType, Map<String, Double> valueMap) {
         var cache = new Cache();
         var sb = new StringBuilder();
         var futureMap = new HashMap<Long, CompletableFuture<?>>();
@@ -246,6 +244,7 @@ public class FormulaService implements InitializingBean {
                 value.running = false;
             }
         }
+        valueMap.putAll(cache);
         return sb.toString();
     }
 
@@ -292,7 +291,7 @@ public class FormulaService implements InitializingBean {
     public static final class RunTask {
         public final DefineFormula formula;
         public final DefineFormulaArg formulaArg;
-        private final Cache cache;
+        public final Cache cache;
         private final Set<String> inKeys;
         public final StringBuilder sb;
         private volatile boolean running = true;
@@ -312,11 +311,11 @@ public class FormulaService implements InitializingBean {
         return newTask(formula, formulaArg, new Cache());
     }
 
-    private RunTask newTask(DefineFormula formula, DefineFormulaArg formulaArg, Cache cache) {
+    private static RunTask newTask(DefineFormula formula, DefineFormulaArg formulaArg, Cache cache) {
         return new RunTask(formula, formulaArg, cache, new HashSet<>(), new StringBuilder());
     }
 
-    private static class Cache extends ConcurrentHashMap<String, Double> {
+    public static final class Cache extends ConcurrentHashMap<String, Double> {
     }
 
     public void runLua(RunTask task, LocalDateTime time) {

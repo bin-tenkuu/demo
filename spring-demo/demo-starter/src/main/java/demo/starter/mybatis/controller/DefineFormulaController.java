@@ -21,7 +21,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * @author bin
@@ -85,11 +87,15 @@ public class DefineFormulaController {
 
     @Operation(summary = "公式-运行全部一次")
     @PostMapping("/run")
-    public ResultModel<String> run(@RequestBody DefineFormulaArgRun argRun) {
+    public ResultModel<LuaResult> run(@RequestBody DefineFormulaArgRun argRun) {
         var timeType = argRun.getTimeType();
         var curr = timeType.truncatedTo(argRun.getTime());
-        var log = formulaService.runLuaAll(curr, timeType);
-        return ResultModel.success(log);
+        var valueMap = new HashMap<String, Double>();
+        var log = formulaService.runLuaAll(curr, timeType, valueMap);
+        return ResultModel.success(new LuaResult(log, valueMap));
+    }
+
+    public record LuaResult(String log, Map<String, Double> cache) {
     }
 
     @Operation(summary = "lua脚本定义")

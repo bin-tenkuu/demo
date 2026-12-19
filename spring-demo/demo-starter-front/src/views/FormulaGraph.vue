@@ -313,8 +313,7 @@ onMounted(load)
             <template v-if="(node.inKeys ?? []).length > 0">
               <g v-for="(key, idx) in node.inKeys" :key="idx">
                 <text :x="node.x + 10" :y="inputRowY(node, idx) + 4" class="in-line">
-                  <tspan class="arg-tag">arg{{ idx }}</tspan>
-                  <tspan dx="4">{{ key || '未绑定' }}</tspan>
+                  {{ key || '未绑定' }}
                 </text>
                 <circle
                   :cx="node.x"
@@ -364,7 +363,7 @@ onMounted(load)
           <span>输入 Key</span>
           <ul class="detail-list">
             <li v-for="(key, idx) in selectedNode.inKeys" :key="idx">
-              arg{{ idx }} ← {{ key || '未绑定' }}
+              {{ key || '未绑定' }}
             </li>
           </ul>
         </div>
