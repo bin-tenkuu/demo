@@ -14,6 +14,7 @@ import demo.starter.mybatis.model.FormulaGraph;
 import demo.starter.util.LuaUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.jetbrains.annotations.NotNull;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.stereotype.Service;
 import party.iroiro.luajava.JFunction;
@@ -24,8 +25,7 @@ import party.iroiro.luajava.value.LuaValue;
 
 import java.time.LocalDateTime;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.*;
 import java.util.function.Function;
 
 /**
@@ -37,7 +37,6 @@ import java.util.function.Function;
 @RequiredArgsConstructor
 public class FormulaService implements InitializingBean {
     private final Map<TimeType, Map<String, DefineMeas>> measMap = new ConcurrentHashMap<>();
-    private final Map<LocalDateTime, Map<String, TimedMeasValue>> cache = new ConcurrentHashMap<>();
 
     private final DefineMeasMapper measMapper;
     private final DefineFormulaMapper formulaMapper;
@@ -56,14 +55,6 @@ public class FormulaService implements InitializingBean {
                 .put(meas.getMeasKey(), meas);
     }
 
-    private void startCache(LocalDateTime time) {
-        cache.put(time, new ConcurrentHashMap<>());
-    }
-
-    private void stopCache(LocalDateTime time) {
-        cache.remove(time);
-    }
-
     public FormulaGraph buildGraph(TimeType timeType) {
         var formulas = toMap(formulaMapper.selectList(null), DefineFormula::getId);
         var formulaArgs = formulaArgMapper.listByKey(null, timeType, null);
@@ -75,7 +66,7 @@ public class FormulaService implements InitializingBean {
             if (formula == null) {
                 continue;
             }
-            int argCount = formula.getArgCount() == null ? 0 : formula.getArgCount();
+            int argCount = formula.getArgCount();
             var inKeyList = new ArrayList<String>(argCount);
             for (var i = 0; i < argCount; i++) {
                 var inKey = arg.getInKey(i);
@@ -92,9 +83,7 @@ public class FormulaService implements InitializingBean {
                     inKeyList
             ));
             var outKey = arg.getOutKey();
-            if (outKey != null && !outKey.isBlank()) {
-                producers.computeIfAbsent(outKey, k -> new ArrayList<>()).add(nodeId);
-            }
+            producers.computeIfAbsent(outKey, k -> new ArrayList<>()).add(nodeId);
         }
 
         // 公式输出 Key 与其它公式输入 Key 相同则建立依赖连线
@@ -105,7 +94,7 @@ public class FormulaService implements InitializingBean {
                 continue;
             }
             var targetId = "formula-" + arg.getId();
-            int argCount = formula.getArgCount() == null ? 0 : formula.getArgCount();
+            int argCount = formula.getArgCount();
             for (var i = 0; i < argCount; i++) {
                 var inKey = arg.getInKey(i);
                 if (inKey == null || inKey.isBlank()) {
@@ -133,18 +122,21 @@ public class FormulaService implements InitializingBean {
         return meas;
     }
 
-    public TimedMeasValue getByTime(DefineMeas meas, LocalDateTime time) {
-        var column = new StringBuilder();
-        var qw = new QueryWrapper<TimedMeasValue>();
-        var timeName = meas.getHistoryTimeName();
-        column.append(timeName).append(" as time");
-        qw.eq(timeName, time);
-        buildColumnWhere(meas, column, qw);
-        var measValues = measMapper.listTimedMeasValueSql(meas.getHistoryTableName(), column.toString(), qw);
-        var value = measValues == null || measValues.isEmpty() ? new TimedMeasValue() : measValues.get(0);
-        var map = cache.get(time);
-        if (map != null) {
-            map.put(meas.getMeasKey(), value);
+    @NotNull
+    public TimedMeasValue getByTime(String measKey, TimeType timeType, LocalDateTime time) {
+        var value = new TimedMeasValue();
+        var meas = findDefine(measKey, timeType);
+        if (meas != null) {
+            var column = new StringBuilder();
+            var qw = new QueryWrapper<TimedMeasValue>();
+            var timeName = meas.getHistoryTimeName();
+            column.append(timeName).append(" as time");
+            qw.eq(timeName, time);
+            buildColumnWhere(meas, column, qw);
+            var measValues = measMapper.listTimedMeasValueSql(meas.getHistoryTableName(), column.toString(), qw);
+            if (measValues != null && !measValues.isEmpty()) {
+                value = measValues.get(0);
+            }
         }
         return value;
     }
@@ -163,167 +155,185 @@ public class FormulaService implements InitializingBean {
         return toMap(measValues, TimedMeasValue::getTime);
     }
 
-    public void setByTime(DefineMeas define, LocalDateTime time, double value, int quality) {
-        measMapper.insertTimedMeasValueSql(define, time);
-        measMapper.updateTimedMeasValueSql(define, time, value, quality);
-        var map = cache.get(time);
-        if (map != null) {
-            var measValue = new TimedMeasValue();
-            measValue.setId(define.getMeasKey());
-            measValue.setTime(time);
-            measValue.setValue(value);
-            measValue.setQuality(quality);
-            map.put(define.getMeasKey(), measValue);
+    public void setByTime(String measKey, TimeType timeType, LocalDateTime time, double value, int quality) {
+        var meas = findDefine(measKey, timeType);
+        if (meas != null) {
+            measMapper.insertTimedMeasValueSql(meas, time);
+            measMapper.updateTimedMeasValueSql(meas, time, value, quality);
         }
     }
 
     public String runLuaAll(LocalDateTime time, TimeType timeType) {
-        startCache(time);
-        var formulaMap = toMap(formulaMapper.selectList(null), DefineFormula::getId);
-        var formulaArgs = formulaArgMapper.listByKey(null, timeType, null);
-        var nodes = new ConcurrentHashMap<String, List<RunTask>>();
-        for (var formulaArg : formulaArgs) {
-            var formula = formulaMap.get(formulaArg.getFormulaId());
-            if (formula == null) {
-                continue;
-            }
-            var outKey = formulaArg.getOutKey();
-            // 所有参数必须不为空，否则不进入计算
-            var valid = true;
-            var argCount = formula.getArgCount();
-            var inKeys = new String[argCount];
-            for (var i = 0; i < argCount; i++) {
-                var inKey = formulaArg.getInKey(i);
-                if (inKey == null) {
-                    valid = false;
-                    break;
-                }
-                inKeys[i] = inKey;
-            }
-            if (!valid || findDefine(outKey, timeType) == null) {
-                continue;
-            }
-            nodes.computeIfAbsent(outKey, k -> new ArrayList<>())
-                    .add(new RunTask(formula, formulaArg, inKeys));
-        }
-        if (nodes.isEmpty()) {
-            return "";
-        }
-
-        var pending = new ConcurrentHashMap<String, Integer>();
-        var dependents = new HashMap<String, Set<String>>();
-        var ready = new ArrayDeque<String>();
-        for (var entry : nodes.entrySet()) {
-            var outKey = entry.getKey();
-            var deps = new HashSet<String>();
-            for (var task : entry.getValue()) {
-                for (var inKey : task.inKeys()) {
-                    if (outKey.equals(inKey)) {
-                        continue;
-                    }
-                    var inDefine = findDefine(inKey, timeType);
-                    // otherMeas 视为已有数据，无需等待
-                    if (inDefine != null && Boolean.TRUE.equals(inDefine.getOtherMeas())) {
-                        continue;
-                    }
-                    if (nodes.containsKey(inKey)) {
-                        deps.add(inKey);
-                    }
-                }
-            }
-            pending.put(outKey, deps.size());
-            if (deps.isEmpty()) {
-                ready.add(outKey);
-            }
-            for (var dep : deps) {
-                dependents.computeIfAbsent(dep, k -> new HashSet<>()).add(outKey);
-            }
-        }
-
-        // 计算可调度节点数量，避免存在循环依赖时无限等待
-        var simPending = new HashMap<>(pending);
-        var simQueue = new ArrayDeque<>(ready);
-        int schedulable = 0;
-        while (!simQueue.isEmpty()) {
-            var key = simQueue.poll();
-            schedulable++;
-            for (var dependent : dependents.getOrDefault(key, Set.of())) {
-                if (simPending.merge(dependent, -1, Integer::sum) == 0) {
-                    simQueue.add(dependent);
-                }
-            }
-        }
-        if (schedulable < nodes.size()) {
-            log.warn("公式存在循环依赖或依赖不可达，已跳过部分公式: timeType={}, total={}, schedulable={}",
-                    timeType, nodes.size(), schedulable);
-        }
-        if (schedulable == 0) {
-            return "";
-        }
-
-        var sf = new StringBuffer();
-        var latch = new CountDownLatch(schedulable);
-        for (var outKey : ready) {
-            submitRun(outKey, nodes, dependents, pending, latch, time, sf);
-        }
+        var cache = new Cache();
+        var sb = new StringBuilder();
+        var futureMap = new HashMap<Long, CompletableFuture<?>>();
+        var taskMap = new HashMap<Long, RunTask>();
+        var runTasks = new ArrayList<RunTask>();
+        // 同一个测试只会有一个公式产出，由配置时保证没有重复的 outKey
+        var inKeyMap = new HashMap<String, Set<RunTask>>();
         try {
-            latch.await();
+            Map<Long, DefineFormula> formulaMap = toMap(formulaMapper.selectList(null), DefineFormula::getId);
+            var formulaArgs = formulaArgMapper.listByKey(null, timeType, null);
+
+            for (var formulaArg : formulaArgs) {
+                var formula = formulaMap.get(formulaArg.getFormulaId());
+                var task = handleArg(formula, formulaArg, cache);
+                if (task == null) {
+                    continue;
+                }
+                for (var inKey : task.inKeys) {
+                    inKeyMap.computeIfAbsent(inKey, k -> new HashSet<>()).add(task);
+                }
+                var argId = task.formulaArg.getId();
+                taskMap.put(argId, task);
+                if (task.inKeys.isEmpty()) {
+                    // 输入已经准备好的公式
+                    runTasks.add(task);
+                }
+            }
+            var queue = new LinkedBlockingQueue<Long>();
+            for (var task : runTasks) {
+                runTask(time, task, futureMap, queue);
+            }
+            while (!futureMap.isEmpty()) {
+                var argId = queue.take();
+                var runTask = taskMap.remove(argId);
+                var formulaArg = runTask.formulaArg;
+                String message;
+                {
+                    var future = futureMap.remove(argId);
+                    try {
+                        future.get();
+                        message = null;
+                    } catch (ExecutionException e) {
+                        message = "运行出错：" + e.getMessage() + "\n";
+                        log.warn("lua 运行出错", e);
+                    }
+                }
+                sb.append(runTask.sb);
+                var outKey = formulaArg.getOutKey();
+                var taskSet = inKeyMap.remove(outKey);
+                if (message != null) {
+                    // 运行出错时取消后续公式的运行，对应的 task.inKeys 永远不为空
+                    sb.append(message);
+                    continue;
+                }
+                if (!runTask.running) {
+                    // false 表示运行不成功，所以没有结果
+                    continue;
+                }
+                if (taskSet == null || taskSet.isEmpty()) {
+                    continue;
+                }
+                for (var task : taskSet) {
+                    var inKeys = task.inKeys;
+                    inKeys.remove(outKey);
+                    if (inKeys.isEmpty()) {
+                        runTask(time, task, futureMap, queue);
+                    }
+                }
+            }
+            // 输入输出成环时 || 输入测点没有对应输出时
+            for (var task : taskMap.values()) {
+                var id = task.formula.getId();
+                var outKey = task.formulaArg.getOutKey();
+                sb.append("跳过计算：").append(id).append("-").append(outKey).append("\n");
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        }
-        stopCache(time);
-        return sf.toString();
-    }
-
-    private void submitRun(
-            String outKey, Map<String, List<RunTask>> nodes, Map<String, Set<String>> dependents,
-            Map<String, Integer> pending, CountDownLatch latch, LocalDateTime time, StringBuffer sf
-    ) {
-        Threads.execute(() -> {
-            try {
-                var sb = new StringBuilder();
-                for (var task : nodes.get(outKey)) {
-                    sb.setLength(0);
-                    var formula = task.formula();
-                    runLua(formula, task.formulaArg(), time, sb);
-                    sf.append("\nformulaId=").append(formula.getId()).append("\n").append(sb);
-                }
-            } catch (Exception e) {
-                log.warn("公式计算异常: outKey={}", outKey, e);
-            } finally {
-                nodes.remove(outKey);
-                for (var dependent : dependents.getOrDefault(outKey, Set.of())) {
-                    if (pending.merge(dependent, -1, Integer::sum) == 0) {
-                        submitRun(dependent, nodes, dependents, pending, latch, time, sf);
-                    }
-                }
-                latch.countDown();
+            log.warn("运行中止", e);
+            for (var value : taskMap.values()) {
+                value.running = false;
             }
-        });
+        }
+        return sb.toString();
     }
 
-    private record RunTask(DefineFormula formula, DefineFormulaArg formulaArg, String[] inKeys) {
+    private void runTask(LocalDateTime time, RunTask task,
+            Map<Long, CompletableFuture<?>> futureMap, Queue<Long> queue) {
+        var argId = task.formulaArg.getId();
+        var future = Threads.runAsync(() -> runLua(task, time))
+                .orTimeout(10, TimeUnit.SECONDS)
+                .whenComplete((r, e) -> {
+                    task.running = false;
+                    queue.add(argId);
+                });
+        futureMap.put(argId, future);
     }
 
-    public void runLua(
-            DefineFormula formula, DefineFormulaArg formulaArg,
-            LocalDateTime time, StringBuilder sb
-    ) {
+    /// 当公式本身不需要输入或输入全部准备好时代表可以运行，则会返回 RunTask (!= null)
+    private RunTask handleArg(DefineFormula formula, DefineFormulaArg formulaArg, Cache cache) {
+        if (formula == null) {
+            return null;
+        }
+        int argCount = formula.getArgCount();
+        var outKey = formulaArg.getOutKey();
+        if (outKey == null) {
+            return null;
+        }
+        var id = formula.getId();
+        var task = newTask(formula, formulaArg, cache);
+        task.sb.append("\n").append(id).append("-").append(outKey).append(":\n");
+        var inKeys = task.inKeys;
+        for (var i = 0; i < argCount; i++) {
+            var inKey = formulaArg.getInKey(i);
+            // 所有参数必须不为空，否则不进入计算
+            if (inKey == null) {
+                return null;
+            }
+            if (formula.getType(i) == DefineFormula.TYPE_MEAS_KEY) {
+                inKeys.add(inKey);
+            }
+        }
+        return task;
+    }
+
+    @RequiredArgsConstructor
+    public static final class RunTask {
+        public final DefineFormula formula;
+        public final DefineFormulaArg formulaArg;
+        private final Cache cache;
+        private final Set<String> inKeys;
+        public final StringBuilder sb;
+        private volatile boolean running = true;
+
+        @Override
+        public int hashCode() {
+            return Long.hashCode(formulaArg.getId());
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            return obj instanceof RunTask o && formulaArg.getId().equals(o.formulaArg.getId());
+        }
+    }
+
+    public RunTask newTask(DefineFormula formula, DefineFormulaArg formulaArg) {
+        return newTask(formula, formulaArg, new Cache());
+    }
+
+    private RunTask newTask(DefineFormula formula, DefineFormulaArg formulaArg, Cache cache) {
+        return new RunTask(formula, formulaArg, cache, new HashSet<>(), new StringBuilder());
+    }
+
+    private static class Cache extends ConcurrentHashMap<String, Double> {
+    }
+
+    public void runLua(RunTask task, LocalDateTime time) {
+        var formula = task.formula;
+        var formulaArg = task.formulaArg;
+        var sb = task.sb;
         var timeType = formulaArg.getTimeType();
         var outKey = formulaArg.getOutKey();
-        var out = findDefine(outKey, timeType);
-        if (out == null) {
-            return;
-        }
-        var argCount = formula.getArgCount();
-        try (var L = createLua(time, timeType, sb)) {
+        int argCount = formula.getArgCount();
+        try (var L = createLua(time, timeType, task)) {
             LuaUtil.set(L, "measOut", outKey);
             for (var i = 0; i < argCount; i++) {
                 var inKey = formulaArg.getInKey(i);
                 var type = formula.getType(i);
                 var argN = "arg" + i;
                 switch (type) {
-                    case 0 -> {
+                    case DefineFormula.TYPE_MEAS_KEY -> {
                         LuaUtil.set(L, "arg" + i, inKey);
                         sb.append(argN).append(" = '").append(inKey).append("'");
                         if (inKey == null) {
@@ -331,24 +341,23 @@ public class FormulaService implements InitializingBean {
                             sb.append(argN).append(" 绑定为空，跳过计算\n");
                             return;
                         }
-                        var meas = findDefine(inKey, timeType);
-                        if (meas == null) {
-                            // 有测点不存在，跳过
-                            sb.append(argN).append(" 未找到对应测点id，跳过计算");
-                            continue;
+                        // 可能会有部分测点未定义，但是有其他公式输出
+                        var value = task.cache.get(inKey);
+                        if (value == null) {
+                            // 理论上所有 inKey 都在 cache 里，但是为了防止后续出现不在cache的情况，加上取值
+                            var measValue = getByTime(inKey, timeType, time);
+                            // Lua 中依次对应 arg0 ~ argN
+                            value = measValue.getValue();
                         }
-                        var measValue = getByTime(meas, time);
-                        // Lua 中依次对应 arg0 ~ argN
-                        var value = measValue.getValue();
                         var name = "value" + i;
                         LuaUtil.set(L, name, value);
                         sb.append("; ").append(name).append(" = ").append(value);
                     }
-                    case 1 -> {
+                    case DefineFormula.TYPE_STRING -> {
                         LuaUtil.set(L, "arg" + i, inKey);
                         sb.append(argN).append(" = '").append(inKey).append("'");
                     }
-                    case 2 -> {
+                    case DefineFormula.TYPE_NUMBER -> {
                         var valueOf = Double.valueOf(inKey);
                         LuaUtil.set(L, "arg" + i, valueOf);
                         sb.append(argN).append(" = ").append(inKey);
@@ -360,20 +369,28 @@ public class FormulaService implements InitializingBean {
             try {
                 values = L.eval(formula.getLuaScript());
             } catch (LuaException e) {
+                task.running = false;
                 sb.append("lua脚本运行出错：").append(e.getMessage());
-                log.warn("lua脚本运行出错", e);
+                throw new RuntimeException("lua脚本运行出错", e);
+            }
+            if (!task.running) {
+                // 外部修改状态跳过计算
                 return;
             }
             if (values.length < 1) {
+                task.running = false;
                 sb.append("无返回值");
                 return;
             }
             var luaValue = values[0];
             if (luaValue.type() == Lua.LuaType.NUMBER) {
                 var value = luaValue.toNumber();
-                setByTime(out, time, value, 1);
+                // 可能会有部分测点未定义，但是有其他公式依赖
+                task.cache.put(outKey, value);
+                setByTime(outKey, timeType, time, value, 1);
                 sb.append("return ").append(outKey).append(" = ").append(value).append("\n");
             } else {
+                task.running = false;
                 sb.append("返回值不是数字，跳过结果设置");
             }
         }
@@ -400,16 +417,19 @@ public class FormulaService implements InitializingBean {
         }
     }
 
-    private Lua createLua(LocalDateTime time, TimeType timeType, StringBuilder sb) {
+    private Lua createLua(LocalDateTime time, TimeType timeType, RunTask task) {
         var L = new LuaJit();
         L.openLibrary("table");
         L.openLibrary("math");
+        L.openLibrary("debug");
 
         LuaUtil.set(L, "print", (JFunction) l -> {
-            synchronized (sb) {
-                sb.append(l.get()).append("\n");
-            }
+            task.sb.append(l.get()).append("\n");
             return 0;
+        });
+        LuaUtil.set(L, "isRunning", (JFunction) l -> {
+            l.push(task.running);
+            return 1;
         });
         LuaUtil.set(L, "timeType", timeType.name());
         LuaUtil.set(L, "datetime", time.toString());
@@ -438,13 +458,14 @@ public class FormulaService implements InitializingBean {
         LuaUtil.set(L, "double", map);
         LuaUtil.set(L, "getData", (JFunction) l -> {
             var measKey = l.get().toString();
-            var define = findDefine(measKey, timeType);
-            if (define == null) {
-                l.push(0.0);
-            } else {
-                var value = getByTime(define, time);
-                l.push(value.getValue());
+            var value = task.cache.get(measKey);
+            if (value == null) {
+                // 默认情况下应该所有程序都会有
+                var measValue = getByTime(measKey, timeType, time);
+                value = measValue.getValue();
+                task.cache.put(measKey, value);
             }
+            l.push(value);
             return 1;
         });
         LuaUtil.set(L, "getData_osp", (JFunction) l -> {
@@ -456,6 +477,18 @@ public class FormulaService implements InitializingBean {
             l.push(1.0);
             return 1;
         });
+        // language=lua
+        var hookScript = """
+                    local function runningHook()
+                        if not isRunning() then
+                            error("Script not running")
+                        end
+                    end
+                    -- 每执行 1000 条 Lua 指令检查一次，数值可根据性能调整
+                    debug.sethook(runningHook, "", 1000)
+                    debug = nil
+                """;
+        L.run(hookScript);
 
         return L;
     }

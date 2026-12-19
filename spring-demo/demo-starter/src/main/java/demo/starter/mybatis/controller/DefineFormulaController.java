@@ -74,13 +74,13 @@ public class DefineFormulaController {
     @Operation(summary = "公式-调试运行")
     @PostMapping("/debug-run")
     public ResultModel<String> debugRun(@RequestBody DefineFormulaArgRun argRun) {
-        var sb = new StringBuilder();
         var formulaArg = argRun.getFormulaArg();
         var timeType = argRun.getTimeType();
         var formula = mapper.selectById(formulaArg.getFormulaId());
         var curr = timeType.truncatedTo(argRun.getTime());
-        formulaService.runLua(formula, formulaArg, curr, sb);
-        return ResultModel.success(sb.toString());
+        var task = formulaService.newTask(formula, formulaArg);
+        formulaService.runLua(task, curr);
+        return ResultModel.success(task.sb.toString());
     }
 
     @Operation(summary = "公式-运行全部一次")

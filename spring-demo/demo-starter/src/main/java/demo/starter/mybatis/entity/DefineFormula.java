@@ -20,6 +20,10 @@ import lombok.Setter;
 @Valid
 @TableName("define_formula")
 public class DefineFormula {
+    public static final int TYPE_MEAS_KEY = 0;
+    public static final int TYPE_STRING = 1;
+    public static final int TYPE_NUMBER = 2;
+
     @TableId(ID)
     private Long id;
     public static final String ID = "id";
@@ -30,6 +34,7 @@ public class DefineFormula {
     @NotEmpty(message = "公式脚本 不能为空")
     @TableField("lua_script")
     private String luaScript;
+    /// 从数据库获取时默认不为null
     @NotNull(message = "参数数量 不能为空")
     @Max(value = 10, message = "参数数量 必须<=10")
     @Min(value = 0, message = "参数数量 必须>=0")
@@ -80,24 +85,8 @@ public class DefineFormula {
     @TableField("type9")
     private Integer type9;
 
-    public String getArg(int n) {
-        return switch (n) {
-            case 0 -> arg0;
-            case 1 -> arg1;
-            case 2 -> arg2;
-            case 3 -> arg3;
-            case 4 -> arg4;
-            case 5 -> arg5;
-            case 6 -> arg6;
-            case 7 -> arg7;
-            case 8 -> arg8;
-            case 9 -> arg9;
-            default -> throw new IllegalArgumentException();
-        };
-    }
-
-    public Integer getType(int n) {
-        return switch (n) {
+    public int getType(int n) {
+        var i = switch (n) {
             case 0 -> type0;
             case 1 -> type1;
             case 2 -> type2;
@@ -110,5 +99,6 @@ public class DefineFormula {
             case 9 -> type9;
             default -> throw new IllegalArgumentException();
         };
+        return i == null ? 0 : i;
     }
 }

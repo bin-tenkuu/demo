@@ -6,6 +6,7 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.List;
 import java.util.concurrent.*;
+import java.util.function.Supplier;
 
 /// @author bin
 /// @version 1.0.0
@@ -48,6 +49,14 @@ public class Threads {
     public static Future<?> submit(Runnable task) {
         // log.info("当前排队任务数submit：{}", taskqueue.size());
         return executor.submit(task);
+    }
+
+    public static CompletableFuture<?> runAsync(Runnable task) {
+        return CompletableFuture.runAsync(task, executor);
+    }
+
+    public static <T> CompletableFuture<T> supplyAsync(Supplier<T> task) {
+        return CompletableFuture.supplyAsync(task, executor);
     }
 
     public static void execute(@NotNull Runnable command) {

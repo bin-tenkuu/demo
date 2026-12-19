@@ -38,9 +38,6 @@ public class DefineMeas {
     @TableField(RAW_KEY)
     private String rawKey;
     public static final String RAW_KEY = "raw_key";
-    @TableField(OTHER_MEAS)
-    private Boolean otherMeas;
-    public static final String OTHER_MEAS = "other_meas";
     @NotEmpty(message = "采样表名 必填")
     @TableField(HISTORY_TABLE_NAME)
     private String historyTableName;

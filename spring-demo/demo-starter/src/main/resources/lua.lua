@@ -12,6 +12,12 @@ require("math")
 --- @param str 需要打印的文本
 function print(str)
 end
+--- 返回是否还需要运行，仅用于 java 停止 lua 脚本运行
+--- @return true-默认，正在运行
+function isRunning()
+    return true
+end
+
 
 ---@type string 时间尺度，值为页面下发任务时使用的实际尺度
 timeType = "day"

@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import demo.core.enums.TimeType;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import lombok.Getter;
 import lombok.Setter;
@@ -27,6 +28,7 @@ public class DefineFormulaArg {
     @TableField(TIME_TYPE)
     private TimeType timeType;
     public static final String TIME_TYPE = "time_type";
+    @NotEmpty(message = "输出key 必填")
     @TableField("out_key")
     private String outKey;
     @TableField("in_key0")

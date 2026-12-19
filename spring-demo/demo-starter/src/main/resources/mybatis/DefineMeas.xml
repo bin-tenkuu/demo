@@ -6,18 +6,18 @@
     <sql id="Base_Column_List">
         meas_key, time_type, name, table_no, column_no, raw_key,
         history_table_name, history_value_name, history_quality_name,
-        history_time_name, history_id_name,other_meas
+        history_time_name, history_id_name
     </sql>
 
     <insert id="insert">
         insert into define_meas (
             meas_key, time_type, name, table_no, column_no, raw_key,
             history_table_name, history_value_name, history_quality_name,
-            history_time_name, history_id_name, other_meas)
+            history_time_name, history_id_name)
         values (
             #{measKey}, #{timeType}, #{name}, #{tableNo}, #{columnNo}, #{rawKey},
             #{historyTableName}, #{historyValueName}, #{historyQualityName},
-            #{historyTimeName}, #{historyIdName}, #{otherMeas})
+            #{historyTimeName}, #{historyIdName})
     </insert>
 
     <delete id="deleteById">
@@ -39,7 +39,6 @@
             table_no = #{tableNo},
             column_no = #{columnNo},
             raw_key = #{rawKey},
-            other_meas = #{otherMeas},
             history_table_name = #{historyTableName},
             history_value_name = #{historyValueName},
             history_quality_name = #{historyQualityName},
@@ -54,7 +53,6 @@
             table_no = #{tableNo},
             column_no = #{columnNo},
             raw_key = #{rawKey},
-            other_meas = #{otherMeas},
             history_table_name = #{historyTableName},
             history_value_name = #{historyValueName},
             history_quality_name = #{historyQualityName},
@@ -124,7 +122,6 @@
         from define_meas
         where time_type = #{timeType}
         <if test="filter">
-            and other_meas = 0
             except select out_key
             from define_formula_arg
             where time_type = #{timeType}
