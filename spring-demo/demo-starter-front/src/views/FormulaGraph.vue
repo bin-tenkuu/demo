@@ -1,5 +1,8 @@
 <script setup>
 import {computed, onMounted, ref} from 'vue'
+import {useRouter} from 'vue-router'
+
+const router = useRouter()
 
 const NODE_W = 280
 const HEADER_H = 30
@@ -196,13 +199,19 @@ function resetZoom() {
   scale.value = 1
 }
 
+function backToDefine() {
+  router.push({ name: 'formula-define' })
+}
+
 onMounted(load)
 </script>
 
 <template>
-  <div>
+  <div class="card graph-page">
     <div class="toolbar">
-      <span class="muted" style="margin-right: auto">节点左侧为输入 Key，右侧为输出 Key，连线表示公式间的输出/输入依赖</span>
+      <button @click="backToDefine">返回公式定义</button>
+      <h2 style="margin: 0">公式参数绑定关系图</h2>
+      <span class="muted" style="margin-left: auto">节点左侧为输入 Key，右侧为输出 Key，连线表示公式间的输出/输入依赖</span>
     </div>
     <div class="toolbar">
       <label>
@@ -366,10 +375,19 @@ onMounted(load)
 </template>
 
 <style scoped>
+.graph-page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 105px);
+  margin-bottom: 0;
+}
+
 .graph-layout {
   display: flex;
   gap: 16px;
   align-items: flex-start;
+  flex: 1;
+  min-height: 0;
 }
 
 .graph-scroll {
@@ -379,7 +397,7 @@ onMounted(load)
   border: 1px solid #e5e7eb;
   border-radius: 8px;
   background: #fafafa;
-  max-height: 75vh;
+  height: 100%;
 }
 
 .graph-svg {

@@ -29,13 +29,18 @@ time = { hour = 0, minute = 0, second = 0 }
 function getData(measKey)
     return 0.0
 end
+--- 获取 measKey 对应的值，osp测点专用，输入校验在绑定时自行确认
+---@param measKey string 需要取值的 measKey
+---@return string 返回 number
+function getData_osp(measKey)
+    return 0.0
+end
 
----@type number 当公式有 inKeyN 参数时，脚本里会有对应的 argN 值
---- 当测点来自其他系统时，需要使用自定义函数取值，没有 argN 变量
-arg0 = 0.0
-
----@type string 当公式有 inKeyN 参数时，脚本里会有对应的 measN 值
-meas0 = '10001_0001'
-
+---@type string lua脚本执行结束后保存结果的测点id
+measOut = '10001_0001'
+---@type number 当公式有 argN 参数时，脚本里会有对应的原始值
+arg0 = '10001_0001'
+---@type number 当公式的 typeN = 0 时，脚本里会自动读取对应的值，否则不存在这个变量
+value0 = 0.0
 ---@return 当脚本有且只有一个返回值时，且返回值类型为 number 时，值会自动写入 outKey
 return 0.0

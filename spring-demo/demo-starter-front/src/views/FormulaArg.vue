@@ -11,6 +11,16 @@ const timeTypes = ['year', 'month', 'day', 'hour', 'min15']
 
 const formulaId = computed(() => route.params.formulaId)
 const formulaDescription = computed(() => route.query.description || '')
+const formula = ref(null)
+
+function argLabel(idx) {
+  const name = formula.value?.[`arg${idx}`]
+  return name ? String(name) : `输入 Key ${idx}`
+}
+
+function argType(idx) {
+  return Number(formula.value?.[`type${idx}`] ?? 0)
+}
 
 const argCount = ref(parseArgCount(route.query.argCount))
 const queryTimeType = ref('')
@@ -85,6 +95,15 @@ function inferArgCount(items) {
     }
   }
   return max
+}
+
+async function loadFormula() {
+  try {
+    const body = await request(`/api/DefineFormula/getById?id=${encodeURIComponent(formulaId.value)}`)
+    formula.value = body?.data ?? null
+  } catch (e) {
+    error.value = e.message
+  }
 }
 
 async function load() {
@@ -165,7 +184,7 @@ function buildFormPayload() {
   }
   if (editing.value) payload.id = form.id
   inKeyKeys.forEach((key, i) => {
-    payload[key] = i < count ? (form[key] ?? '') : ''
+    payload[key] = i < count ? String(form[key] ?? '') : ''
   })
   return payload
 }
@@ -289,7 +308,10 @@ async function runDebug() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  loadFormula()
+  load()
+})
 </script>
 
 <template>
@@ -320,7 +342,7 @@ onMounted(load)
           <tr>
             <th>时间尺度</th>
             <th>输出 Key</th>
-            <th v-for="idx in visibleInKeyIndices" :key="idx">输入 Key {{ idx }}</th>
+            <th v-for="idx in visibleInKeyIndices" :key="idx">{{ argLabel(idx) }}</th>
             <th>操作</th>
           </tr>
         </thead>
@@ -367,11 +389,24 @@ onMounted(load)
             />
           </div>
           <div v-for="idx in visibleInKeyIndices" :key="idx" class="form-row">
-            <span class="form-label">输入 Key {{ idx }} *</span>
+            <span class="form-label">{{ argLabel(idx) }} *</span>
             <SearchSelect
+              v-if="argType(idx) === 0"
               v-model="form[`inKey${idx}`]"
               :options="inKeyOptions"
               :placeholder="optionsLoading ? '加载中...' : '请选择或输入筛选'"
+            />
+            <input
+              v-else-if="argType(idx) === 1"
+              v-model="form[`inKey${idx}`]"
+              class="in-key-input"
+              type="text"
+            />
+            <input
+              v-else
+              v-model.number="form[`inKey${idx}`]"
+              class="in-key-input"
+              type="number"
             />
           </div>
         </div>
@@ -475,6 +510,11 @@ onMounted(load)
   flex: 0 0 90px;
   color: #374151;
   font-size: 13px;
+}
+
+.in-key-input {
+  flex: 1;
+  min-width: 0;
 }
 
 .modal-actions {

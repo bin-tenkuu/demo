@@ -43,6 +43,12 @@ public class DefineFormulaController {
         return ResultModel.success(page);
     }
 
+    @Operation(summary = "公式-详情")
+    @GetMapping("/getById")
+    public ResultModel<DefineFormula> getById(@RequestParam Long id) {
+        return ResultModel.success(mapper.selectById(id));
+    }
+
     @Operation(summary = "公式-新增")
     @PostMapping("/insert")
     public ResultModel<?> insert(@RequestBody @Valid DefineFormula formula) {

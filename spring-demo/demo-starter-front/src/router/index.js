@@ -9,6 +9,11 @@ const routes = [
     component: () => import('../views/FormulaDefine.vue'),
   },
   {
+    path: '/formula-define/graph',
+    name: 'formula-graph',
+    component: () => import('../views/FormulaGraph.vue'),
+  },
+  {
     path: '/formula-define/:formulaId/args',
     name: 'formula-args',
     component: () => import('../views/FormulaArg.vue'),

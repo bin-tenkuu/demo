@@ -122,9 +122,9 @@
     <select id="listMeasKey" resultType="java.lang.String">
         select meas_key
         from define_meas
-        where other_meas = 0
-          and time_type = #{timeType}
+        where time_type = #{timeType}
         <if test="filter">
+            and other_meas = 0
             except select out_key
             from define_formula_arg
             where time_type = #{timeType}

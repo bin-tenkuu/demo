@@ -18,7 +18,9 @@ import org.springframework.beans.factory.InitializingBean;
 import org.springframework.stereotype.Service;
 import party.iroiro.luajava.JFunction;
 import party.iroiro.luajava.Lua;
+import party.iroiro.luajava.LuaException;
 import party.iroiro.luajava.luajit.LuaJit;
+import party.iroiro.luajava.value.LuaValue;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -75,7 +77,8 @@ public class FormulaService implements InitializingBean {
             }
             int argCount = formula.getArgCount() == null ? 0 : formula.getArgCount();
             var inKeyList = new ArrayList<String>(argCount);
-            for (var inKey : arg.getInKeys(argCount)) {
+            for (var i = 0; i < argCount; i++) {
+                var inKey = arg.getInKey(i);
                 inKeyList.add(inKey == null || inKey.isBlank() ? null : inKey);
             }
             var nodeId = "formula-" + arg.getId();
@@ -101,11 +104,10 @@ public class FormulaService implements InitializingBean {
             if (formula == null) {
                 continue;
             }
-            int argCount = formula.getArgCount() == null ? 0 : formula.getArgCount();
-            var inKeys = arg.getInKeys(argCount);
             var targetId = "formula-" + arg.getId();
-            for (int i = 0; i < inKeys.length; i++) {
-                var inKey = inKeys[i];
+            int argCount = formula.getArgCount() == null ? 0 : formula.getArgCount();
+            for (var i = 0; i < argCount; i++) {
+                var inKey = arg.getInKey(i);
                 if (inKey == null || inKey.isBlank()) {
                     continue;
                 }
@@ -186,14 +188,17 @@ public class FormulaService implements InitializingBean {
                 continue;
             }
             var outKey = formulaArg.getOutKey();
-            var inKeys = formulaArg.getInKeys(formula.getArgCount());
             // 所有参数必须不为空，否则不进入计算
             var valid = true;
-            for (var inKey : inKeys) {
+            var argCount = formula.getArgCount();
+            var inKeys = new String[argCount];
+            for (var i = 0; i < argCount; i++) {
+                var inKey = formulaArg.getInKey(i);
                 if (inKey == null) {
                     valid = false;
                     break;
                 }
+                inKeys[i] = inKey;
             }
             if (!valid || findDefine(outKey, timeType) == null) {
                 continue;
@@ -310,30 +315,55 @@ public class FormulaService implements InitializingBean {
         if (out == null) {
             return;
         }
-        var inKeys = formulaArg.getInKeys(formula.getArgCount());
+        var argCount = formula.getArgCount();
         try (var L = createLua(time, timeType, sb)) {
-            for (int i = 0, argsLength = inKeys.length; i < argsLength; i++) {
-                var measKey = inKeys[i];
-                if (measKey == null) {
-                    // 所有参数必须不为空，否则不进入计算
-                    sb.append("arg").append(i).append(" 未绑定id，跳过计算");
-                    return;
-                }
+            LuaUtil.set(L, "measOut", outKey);
+            for (var i = 0; i < argCount; i++) {
+                var inKey = formulaArg.getInKey(i);
+                var type = formula.getType(i);
                 var argN = "arg" + i;
-                LuaUtil.set(L, "meas" + i, measKey);
-                var meas = findDefine(measKey, timeType);
-                if (Boolean.TRUE.equals(meas.getOtherMeas())) {
-                    // 其他系统的数据一般需要其他取数方式，需要专门定义lua方法来单独获取
-                    sb.append(argN).append(": ").append(measKey).append(" = <otherSystem>").append("\n");
-                    continue;
+                switch (type) {
+                    case 0 -> {
+                        LuaUtil.set(L, "arg" + i, inKey);
+                        sb.append(argN).append(" = '").append(inKey).append("'");
+                        if (inKey == null) {
+                            // 所有参数必须不为空，否则不进入计算
+                            sb.append(argN).append(" 绑定为空，跳过计算\n");
+                            return;
+                        }
+                        var meas = findDefine(inKey, timeType);
+                        if (meas == null) {
+                            // 有测点不存在，跳过
+                            sb.append(argN).append(" 未找到对应测点id，跳过计算");
+                            continue;
+                        }
+                        var measValue = getByTime(meas, time);
+                        // Lua 中依次对应 arg0 ~ argN
+                        var value = measValue.getValue();
+                        var name = "value" + i;
+                        LuaUtil.set(L, name, value);
+                        sb.append("; ").append(name).append(" = ").append(value);
+                    }
+                    case 1 -> {
+                        LuaUtil.set(L, "arg" + i, inKey);
+                        sb.append(argN).append(" = '").append(inKey).append("'");
+                    }
+                    case 2 -> {
+                        var valueOf = Double.valueOf(inKey);
+                        LuaUtil.set(L, "arg" + i, valueOf);
+                        sb.append(argN).append(" = ").append(inKey);
+                    }
                 }
-                var measValue = getByTime(meas, time);
-                // Lua 中依次对应 arg0 ~ argN
-                var value1 = measValue.getValue();
-                LuaUtil.set(L, argN, value1);
-                sb.append(argN).append(": ").append(measKey).append(" = ").append(value1).append("\n");
+                sb.append("\n");
             }
-            var values = L.eval(formula.getLuaScript());
+            LuaValue[] values;
+            try {
+                values = L.eval(formula.getLuaScript());
+            } catch (LuaException e) {
+                sb.append("lua脚本运行出错：").append(e.getMessage());
+                log.warn("lua脚本运行出错", e);
+                return;
+            }
             if (values.length < 1) {
                 sb.append("无返回值");
                 return;
@@ -394,10 +424,18 @@ public class FormulaService implements InitializingBean {
                 "second", time.getSecond()
         ));
 
-
-        // var map = new HashMap<String, Object>();
-        // map = new HashMap<>();
-        // LuaUtil.set(L, "double", map);
+        var map = new HashMap<String, JFunction>();
+        map.put("getNegative", l -> {
+            var value = l.get().toNumber();
+            L.push(value > 0 ? 0.0 : -value);
+            return 1;
+        });
+        map.put("getPositive", l -> {
+            var value = l.get().toNumber();
+            L.push(value > 0 ? value : 0.0);
+            return 1;
+        });
+        LuaUtil.set(L, "double", map);
         LuaUtil.set(L, "getData", (JFunction) l -> {
             var measKey = l.get().toString();
             var define = findDefine(measKey, timeType);
@@ -407,6 +445,15 @@ public class FormulaService implements InitializingBean {
                 var value = getByTime(define, time);
                 l.push(value.getValue());
             }
+            return 1;
+        });
+        LuaUtil.set(L, "getData_osp", (JFunction) l -> {
+            var measKey = l.get();
+            l.load("local x = ...;print('getData_osp: ' .. x)");
+            l.push(measKey);
+            l.pCall(1, 0);
+            // TODO:其他系统的取值方法
+            l.push(1.0);
             return 1;
         });
 

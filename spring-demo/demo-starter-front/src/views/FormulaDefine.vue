@@ -2,10 +2,15 @@
 import {computed, onMounted, reactive, ref} from 'vue'
 import {useRouter} from 'vue-router'
 import DateTimePicker from '../components/DateTimePicker.vue'
-import FormulaGraph from './FormulaGraph.vue'
 
 const router = useRouter()
 const argKeys = Array.from({ length: 10 }, (_, i) => `arg${i}`)
+const typeKeys = Array.from({ length: 10 }, (_, i) => `type${i}`)
+const typeOptions = [
+  { value: 0, label: '0-measKey' },
+  { value: 1, label: '1-string' },
+  { value: 2, label: '2-number' },
+]
 const timeTypes = ['year', 'month', 'day', 'hour', 'min15']
 
 const query = reactive({
@@ -37,6 +42,7 @@ function emptyForm() {
     argCount: 0,
   }
   for (const key of argKeys) data[key] = ''
+  for (const key of typeKeys) data[key] = 0
   return data
 }
 
@@ -124,6 +130,9 @@ function openEdit(item) {
   for (const key of argKeys) {
     data[key] = item[key] ?? ''
   }
+  for (const key of typeKeys) {
+    data[key] = item[key] ?? 0
+  }
   Object.assign(form, data)
   editing.value = true
   error.value = ''
@@ -147,6 +156,7 @@ function buildFormPayload() {
   if (editing.value) payload.id = form.id
   argKeys.forEach((key, i) => {
     payload[key] = i < count ? (form[key] ?? '') : ''
+    payload[typeKeys[i]] = i < count ? Number(form[typeKeys[i]] ?? 0) : null
   })
   return payload
 }
@@ -161,8 +171,8 @@ async function save() {
     return
   }
   const count = Number(form.argCount)
-  if (!Number.isInteger(count) || count < 0 || count > 9) {
-    error.value = '参数数量必须为 0~9 的整数'
+  if (!Number.isInteger(count) || count < 0 || count > 10) {
+    error.value = '参数数量必须为 0~10 的整数'
     return
   }
   saving.value = true
@@ -294,14 +304,8 @@ function closeLuaScript() {
   luaScriptError.value = ''
 }
 
-const showGraphModal = ref(false)
-
 function openGraph() {
-  showGraphModal.value = true
-}
-
-function closeGraph() {
-  showGraphModal.value = false
+  router.push({ name: 'formula-graph' })
 }
 
 onMounted(() => load(1))
@@ -318,7 +322,7 @@ onMounted(() => load(1))
     </div>
     <div class="toolbar">
       <input v-model="query.description" placeholder="公式描述" />
-      <input v-model="query.argCount" type="number" min="0" max="9" placeholder="参数数量" />
+      <input v-model="query.argCount" type="number" min="0" max="10" placeholder="参数数量" />
       <button class="primary" :disabled="loading" @click="search">查询</button>
       <button :disabled="loading" @click="resetQuery">重置</button>
       <button :disabled="loading" @click="load()">刷新</button>
@@ -389,7 +393,7 @@ onMounted(() => load(1))
           </label>
           <label>
             <span>参数数量 *</span>
-            <input v-model.number="form.argCount" type="number" min="0" max="9" />
+            <input v-model.number="form.argCount" type="number" min="0" max="10" />
           </label>
           <label class="full-row">
             <span>脚本 *</span>
@@ -397,6 +401,11 @@ onMounted(() => load(1))
           </label>
           <label v-for="idx in visibleArgIndices" :key="idx" class="full-row arg-row">
             <span>arg{{ idx }}</span>
+            <select v-model.number="form[`type${idx}`]" class="arg-type-select">
+              <option v-for="opt in typeOptions" :key="opt.value" :value="opt.value">
+                {{ opt.label }}
+              </option>
+            </select>
             <input v-model="form[`arg${idx}`]" :placeholder="`arg${idx}`" />
           </label>
         </div>
@@ -418,15 +427,6 @@ onMounted(() => load(1))
         <div v-if="luaScriptLoading" class="muted">加载中...</div>
         <div v-else-if="luaScriptError" class="error">{{ luaScriptError }}</div>
         <pre v-else class="run-log">{{ luaScriptText }}</pre>
-      </div>
-    </div>
-    <div v-if="showGraphModal" class="modal-mask" @click.self="closeGraph">
-      <div class="modal graph-modal">
-        <div class="modal-header">
-          <h3>公式参数绑定关系图</h3>
-          <button @click="closeGraph">关闭</button>
-        </div>
-        <FormulaGraph />
       </div>
     </div>
     <div v-if="showRunModal" class="modal-mask" @click.self="closeRunAll">
@@ -491,10 +491,6 @@ onMounted(() => load(1))
   text-align: left;
 }
 
-.graph-modal {
-  width: 96vw;
-}
-
 .modal-header {
   display: flex;
   align-items: center;
@@ -554,6 +550,10 @@ onMounted(() => load(1))
 .form-grid select {
   flex: 1;
   min-width: 0;
+}
+
+.form-grid .arg-type-select {
+  flex: 0 0 110px;
 }
 
 .run-log {

@@ -50,33 +50,19 @@ public class DefineFormulaArg {
     @TableField("in_key9")
     private String inKey9;
 
-    public String[] getInKeys(int argCount) {
-        var arr = new String[argCount];
-        switch (argCount) {
-            case 10:
-                arr[9] = inKey9;
-            case 9:
-                arr[8] = inKey8;
-            case 8:
-                arr[7] = inKey7;
-            case 7:
-                arr[6] = inKey6;
-            case 6:
-                arr[5] = inKey5;
-            case 5:
-                arr[4] = inKey4;
-            case 4:
-                arr[3] = inKey3;
-            case 3:
-                arr[2] = inKey2;
-            case 2:
-                arr[1] = inKey1;
-            case 1:
-                arr[0] = inKey0;
-            case 0:
-            default:
-                break;
-        }
-        return arr;
+    public String getInKey(int n) {
+        return switch (n) {
+            case 0 -> inKey0;
+            case 1 -> inKey1;
+            case 2 -> inKey2;
+            case 3 -> inKey3;
+            case 4 -> inKey4;
+            case 5 -> inKey5;
+            case 6 -> inKey6;
+            case 7 -> inKey7;
+            case 8 -> inKey8;
+            case 9 -> inKey9;
+            default -> throw new IllegalArgumentException("invalid inKey index: " + n);
+        };
     }
 }
