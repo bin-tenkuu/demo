@@ -14,9 +14,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.EnumSet;
-import java.util.List;
+import java.util.*;
 
 /**
  * @author bin
@@ -86,12 +84,20 @@ public class DefineMeasController {
 
     @Operation(summary = "已定义测点，filter=true时去除已在公式定义绑定输出的测点")
     @GetMapping("/measKyes")
-    public ResultModel<List<String>> measKeys(
+    public ResultModel<Map<String, String>> measKeys(
             @RequestParam Boolean filter,
             @RequestParam TimeType timeType
     ) {
-        var list = mapper.listMeasKey(timeType, filter);
-        return ResultModel.success(list);
+        var list = mapper.listMeasKeyName(timeType);
+        var map = new HashMap<String, String>(list.size());
+        for (var meas : list) {
+            map.put(meas.getMeasKey(), meas.getName());
+        }
+        if (filter) {
+            var usedList = mapper.listUsedMeasKey(timeType);
+            usedList.forEach(map::remove);
+        }
+        return ResultModel.success(map);
     }
 
     @Operation(summary = "查看数据")

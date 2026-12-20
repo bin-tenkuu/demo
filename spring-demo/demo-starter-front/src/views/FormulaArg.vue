@@ -35,6 +35,37 @@ const form = reactive(emptyForm())
 const outKeyOptions = ref([])
 const inKeyOptions = ref([])
 const optionsLoading = ref(false)
+const measNameMap = reactive({})
+
+function toSelectOptions(map) {
+  return Object.entries(map ?? {}).map(([key, name]) => ({
+    value: key,
+    label: name ? `${name} (${key})` : key,
+  }))
+}
+
+function measLabel(timeType, key) {
+  if (key === null || key === undefined || key === '') return ''
+  const name = measNameMap[timeType]?.[key]
+  return name ? `${name} (${key})` : String(key)
+}
+
+function inKeyCellLabel(item, idx) {
+  const value = item[`inKey${idx}`]
+  if (argType(idx) === 0) return measLabel(item.timeType, value)
+  return value
+}
+
+async function fetchMeasNameMap(timeType) {
+  const body = await request(
+    `/api/DefineMeas/measKyes?timeType=${encodeURIComponent(timeType)}&filter=false`,
+  )
+  measNameMap[timeType] = body?.data ?? {}
+}
+
+async function loadMeasNameMap() {
+  await Promise.allSettled(timeTypes.map(fetchMeasNameMap))
+}
 
 const visibleInKeyIndices = computed(() => {
   const count = argCount.value ?? 0
@@ -114,7 +145,7 @@ async function load() {
     if (queryTimeType.value) {
       url += `&timeType=${encodeURIComponent(queryTimeType.value)}`
     }
-    const body = await request(url)
+    const [body] = await Promise.all([request(url), loadMeasNameMap()])
     list.value = body?.data ?? []
     if (argCount.value === null) {
       argCount.value = inferArgCount(list.value)
@@ -134,8 +165,13 @@ async function loadOptions() {
       request(`/api/DefineMeas/measKyes?timeType=${timeType}&filter=true`),
       request(`/api/DefineMeas/measKyes?timeType=${timeType}&filter=false`),
     ])
-    outKeyOptions.value = (outBody?.data ?? []).map((item) => String(item))
-    inKeyOptions.value = (inBody?.data ?? []).map((item) => String(item))
+    const outMap = { ...(outBody?.data ?? {}) }
+    const inMap = inBody?.data ?? {}
+    if (form.outKey && !(form.outKey in outMap)) {
+      outMap[form.outKey] = inMap[form.outKey] ?? form.outKey
+    }
+    outKeyOptions.value = toSelectOptions(outMap)
+    inKeyOptions.value = toSelectOptions(inMap)
   } catch (e) {
     error.value = e.message
   } finally {
@@ -349,8 +385,10 @@ onMounted(() => {
         <tbody>
           <tr v-for="item in list" :key="item.id">
             <td>{{ item.timeType }}</td>
-            <td>{{ item.outKey }}</td>
-            <td v-for="idx in visibleInKeyIndices" :key="idx">{{ item[`inKey${idx}`] }}</td>
+            <td :title="item.outKey">{{ measLabel(item.timeType, item.outKey) }}</td>
+            <td v-for="idx in visibleInKeyIndices" :key="idx" :title="item[`inKey${idx}`]">
+              {{ inKeyCellLabel(item, idx) }}
+            </td>
             <td>
               <div class="row actions">
                 <button @click="openEdit(item)">编辑</button>

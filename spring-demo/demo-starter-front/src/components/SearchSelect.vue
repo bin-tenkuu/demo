@@ -11,24 +11,50 @@ const emit = defineEmits(['update:modelValue'])
 
 const root = ref(null)
 const input = ref(null)
-const text = ref(props.modelValue)
 const open = ref(false)
 const filtering = ref(false)
 
+const normalizedOptions = computed(() =>
+  (props.options ?? []).map((item) => {
+    if (item !== null && typeof item === 'object') {
+      const value = String(item.value ?? '')
+      const label = String(item.label ?? value)
+      return { value, label }
+    }
+    const value = String(item)
+    return { value, label: value }
+  }),
+)
+
+function labelOf(value) {
+  const str = value ?? ''
+  const matched = normalizedOptions.value.find((item) => item.value === String(str))
+  return matched ? matched.label : str
+}
+
+const text = ref(labelOf(props.modelValue))
+
 const filteredOptions = computed(() => {
-  const list = (props.options ?? []).map((item) => String(item))
+  const list = normalizedOptions.value
   if (!filtering.value) return list
   const keyword = text.value.trim().toLowerCase()
   if (!keyword) return list
-  return list.filter((item) => item.toLowerCase().includes(keyword))
+  return list.filter(
+    (item) =>
+      item.label.toLowerCase().includes(keyword) || item.value.toLowerCase().includes(keyword),
+  )
 })
 
 watch(
   () => props.modelValue,
   (value) => {
-    if (!open.value) text.value = value ?? ''
+    if (!filtering.value) text.value = value ? labelOf(value) : ''
   },
 )
+
+watch(normalizedOptions, () => {
+  if (!filtering.value) text.value = props.modelValue ? labelOf(props.modelValue) : ''
+})
 
 function onFocus() {
   open.value = true
@@ -43,16 +69,16 @@ function onInput(event) {
 }
 
 function selectOption(option) {
-  text.value = option
+  text.value = option.label
   filtering.value = false
   open.value = false
-  emit('update:modelValue', option)
+  emit('update:modelValue', option.value)
 }
 
 function close() {
   open.value = false
   filtering.value = false
-  text.value = props.modelValue ?? ''
+  text.value = props.modelValue ? labelOf(props.modelValue) : ''
 }
 
 function onDocumentMouseDown(event) {
@@ -76,11 +102,12 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentMouseD
     <ul v-if="open" class="options">
       <li
         v-for="option in filteredOptions"
-        :key="option"
-        :class="{ selected: option === modelValue }"
+        :key="option.value"
+        :class="{ selected: option.value === modelValue }"
+        :title="option.value"
         @mousedown.prevent="selectOption(option)"
       >
-        {{ option }}
+        {{ option.label }}
       </li>
       <li v-if="filteredOptions.length === 0" class="empty">无匹配项</li>
     </ul>

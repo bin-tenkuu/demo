@@ -117,20 +117,21 @@
         </if>
     </update>
 
-    <select id="listMeasKey" resultType="java.lang.String">
-        select meas_key
+    <select id="listMeasKeyName" resultType="demo.starter.mybatis.entity.DefineMeas">
+        select meas_key, name
         from define_meas
         where time_type = #{timeType}
-        <if test="filter">
-            except select out_key
-            from define_formula_arg
-            where time_type = #{timeType}
-        </if>
     </select>
 
     <select id="selectAll" resultType="demo.starter.mybatis.entity.DefineMeas">
         select
         <include refid="Base_Column_List"/>
         from define_meas
+    </select>
+
+    <select id="listUsedMeasKey" resultType="java.lang.String">
+        select out_key
+        from define_formula_arg
+        where time_type = #{timeType}
     </select>
 </mapper>

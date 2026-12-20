@@ -18,7 +18,9 @@ import java.util.List;
  * @since 2026/12/16
  */
 public interface DefineMeasMapper extends Mapper<DefineMeas> {
-    List<String> listMeasKey(@Param("timeType") TimeType timeType, @Param("filter") Boolean filter);
+    List<DefineMeas> listMeasKeyName(@Param("timeType") TimeType timeType);
+
+    List<String> listUsedMeasKey(@Param("timeType") TimeType timeType);
 
     void insert(DefineMeas define);
 
