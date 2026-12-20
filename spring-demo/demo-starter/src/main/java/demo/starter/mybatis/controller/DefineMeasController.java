@@ -6,7 +6,7 @@ import demo.core.model.ResultModel;
 import demo.starter.mybatis.entity.DefineMeas;
 import demo.starter.mybatis.mapper.DefineMeasMapper;
 import demo.starter.mybatis.query.DefineMeasQuery;
-import demo.starter.mybatis.repository.FormulaService;
+import demo.starter.mybatis.service.FormulaService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;

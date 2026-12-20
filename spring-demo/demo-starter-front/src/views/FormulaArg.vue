@@ -283,8 +283,19 @@ const showDebugModal = ref(false)
 const debugItem = ref(null)
 const debugForm = reactive({ timeType: 'day', time: '' })
 const debugResult = ref('')
+const debugValues = ref({})
+const debugResults = ref({})
 const debugError = ref('')
 const debugRunning = ref(false)
+
+const debugValueEntries = computed(() => Object.entries(debugValues.value))
+const debugResultEntries = computed(() => Object.entries(debugResults.value))
+
+function formatValue(value) {
+  if (typeof value !== 'number') return String(value ?? '')
+  if (Number.isInteger(value)) return String(value)
+  return value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')
+}
 
 function pad2(n) {
   return String(n).padStart(2, '0')
@@ -309,6 +320,8 @@ function openDebug(item) {
   debugForm.timeType = item.timeType ?? 'day'
   debugForm.time = defaultTime(debugForm.timeType)
   debugResult.value = ''
+  debugValues.value = {}
+  debugResults.value = {}
   debugError.value = ''
   showDebugModal.value = true
 }
@@ -317,6 +330,8 @@ function closeDebug() {
   showDebugModal.value = false
   debugItem.value = null
   debugResult.value = ''
+  debugValues.value = {}
+  debugResults.value = {}
   debugError.value = ''
 }
 
@@ -325,18 +340,24 @@ async function runDebug() {
   if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(debugForm.time)) {
     debugError.value = '时间格式应为 yyyy-MM-dd HH:mm:ss'
     debugResult.value = ''
+    debugValues.value = {}
+    debugResults.value = {}
     return
   }
   debugRunning.value = true
   debugError.value = ''
   debugResult.value = ''
+  debugValues.value = {}
+  debugResults.value = {}
   try {
     const body = await post('/api/DefineFormula/debug-run', {
-      formulaArg: debugItem.value,
+      argId: debugItem.value.id,
       timeType: debugForm.timeType,
       time: debugForm.time,
     })
-    debugResult.value = body?.data ?? ''
+    debugResult.value = body?.data?.log ?? ''
+    debugValues.value = body?.data?.valueCache ?? {}
+    debugResults.value = body?.data?.resultCache ?? {}
   } catch (e) {
     debugError.value = e.message
   } finally {
@@ -476,6 +497,16 @@ onMounted(() => {
           </div>
         </div>
         <div v-if="debugError" class="error">{{ debugError }}</div>
+        <div v-if="debugResultEntries.length" class="debug-result">
+          <div v-for="[id, ok] in debugResultEntries" :key="id">
+            参数 #{{ id }}：{{ ok ? '运行成功' : '运行失败' }}
+          </div>
+        </div>
+        <div v-if="debugValueEntries.length" class="debug-result">
+          <div v-for="[key, value] in debugValueEntries" :key="key">
+            {{ key }} = {{ formatValue(value) }}
+          </div>
+        </div>
         <div v-if="debugResult" class="debug-result">{{ debugResult }}</div>
         <div class="toolbar modal-actions">
           <button class="primary" :disabled="debugRunning" @click="runDebug">

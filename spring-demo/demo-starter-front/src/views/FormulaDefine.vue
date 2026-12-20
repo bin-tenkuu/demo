@@ -280,7 +280,7 @@ async function runAll() {
       time: runForm.time,
     })
     runLog.value = body?.data?.log ?? ''
-    runValues.value = body?.data?.cache ?? {}
+    runValues.value = body?.data?.valueCache ?? {}
   } catch (e) {
     runError.value = e.message
   } finally {

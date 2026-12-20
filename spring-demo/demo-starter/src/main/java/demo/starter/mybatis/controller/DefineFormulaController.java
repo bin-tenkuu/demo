@@ -9,7 +9,9 @@ import demo.starter.mybatis.mapper.DefineFormulaMapper;
 import demo.starter.mybatis.model.DefineFormulaArgRun;
 import demo.starter.mybatis.model.FormulaGraph;
 import demo.starter.mybatis.query.DefineFormulaQuery;
-import demo.starter.mybatis.repository.FormulaService;
+import demo.starter.mybatis.service.FormulaService;
+import demo.starter.mybatis.service.lua.LuaCache;
+import demo.starter.mybatis.service.lua.LuaContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -21,9 +23,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.EnumSet;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * @author bin
@@ -75,27 +75,24 @@ public class DefineFormulaController {
 
     @Operation(summary = "公式-调试运行")
     @PostMapping("/debug-run")
-    public ResultModel<String> debugRun(@RequestBody DefineFormulaArgRun argRun) {
-        var formulaArg = argRun.getFormulaArg();
+    public ResultModel<LuaCache> debugRun(@RequestBody DefineFormulaArgRun argRun) {
         var timeType = argRun.getTimeType();
-        var formula = mapper.selectById(formulaArg.getFormulaId());
         var curr = timeType.truncatedTo(argRun.getTime());
-        var task = formulaService.newTask(formula, formulaArg);
+        var argId = argRun.getArgId();
+        var formulaArg = argMapper.selectById(argId);
+        var formula = mapper.selectById(formulaArg.getFormulaId());
+        var task = new LuaContext(formula, formulaArg, new LuaCache());
         formulaService.runLua(task, curr);
-        return ResultModel.success(task.sb.toString());
+        return ResultModel.success(task.cache);
     }
 
     @Operation(summary = "公式-运行全部一次")
     @PostMapping("/run")
-    public ResultModel<LuaResult> run(@RequestBody DefineFormulaArgRun argRun) {
+    public ResultModel<LuaCache> run(@RequestBody DefineFormulaArgRun argRun) {
         var timeType = argRun.getTimeType();
         var curr = timeType.truncatedTo(argRun.getTime());
-        var valueMap = new HashMap<String, Double>();
-        var log = formulaService.runLuaAll(curr, timeType, valueMap);
-        return ResultModel.success(new LuaResult(log, valueMap));
-    }
-
-    public record LuaResult(String log, Map<String, Double> cache) {
+        var cache = formulaService.runLuaAll(curr, timeType);
+        return ResultModel.success(cache);
     }
 
     @Operation(summary = "lua脚本定义")

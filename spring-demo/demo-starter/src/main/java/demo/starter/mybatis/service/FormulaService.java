@@ -1,4 +1,4 @@
-package demo.starter.mybatis.repository;
+package demo.starter.mybatis.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import demo.core.enums.TimeType;
@@ -11,6 +11,8 @@ import demo.starter.mybatis.mapper.DefineFormulaArgMapper;
 import demo.starter.mybatis.mapper.DefineFormulaMapper;
 import demo.starter.mybatis.mapper.DefineMeasMapper;
 import demo.starter.mybatis.model.FormulaGraph;
+import demo.starter.mybatis.service.lua.LuaCache;
+import demo.starter.mybatis.service.lua.LuaContext;
 import demo.starter.util.LuaUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -19,9 +21,7 @@ import org.springframework.beans.factory.InitializingBean;
 import org.springframework.stereotype.Service;
 import party.iroiro.luajava.JFunction;
 import party.iroiro.luajava.Lua;
-import party.iroiro.luajava.LuaException;
 import party.iroiro.luajava.luajit.LuaJit;
-import party.iroiro.luajava.value.LuaValue;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -161,14 +161,14 @@ public class FormulaService implements InitializingBean {
         }
     }
 
-    public String runLuaAll(LocalDateTime time, TimeType timeType, Map<String, Double> valueMap) {
-        var cache = new Cache();
-        var sb = new StringBuilder();
+    public LuaCache runLuaAll(LocalDateTime time, TimeType timeType) {
+        var cache = new LuaCache();
+        var sb = cache.log;
         var futureMap = new HashMap<Long, CompletableFuture<?>>();
-        var taskMap = new HashMap<Long, RunTask>();
-        var runTasks = new ArrayList<RunTask>();
+        var taskMap = new HashMap<Long, LuaContext>();
+        var runTasks = new ArrayList<LuaContext>();
         // 同一个测试只会有一个公式产出，由配置时保证没有重复的 outKey
-        var inKeyMap = new HashMap<String, Set<RunTask>>();
+        var inKeyMap = new HashMap<String, Set<LuaContext>>();
         try {
             Map<Long, DefineFormula> formulaMap = toMap(formulaMapper.selectList(null), DefineFormula::getId);
             var formulaArgs = formulaArgMapper.listByKey(null, timeType, null);
@@ -204,8 +204,9 @@ public class FormulaService implements InitializingBean {
                         future.get();
                         message = null;
                     } catch (ExecutionException e) {
-                        message = "运行出错：" + e.getMessage() + "\n";
-                        log.warn("lua 运行出错", e);
+                        var cause = e.getCause();
+                        message = "运行出错：" + cause.getMessage() + "\n";
+                        log.warn("lua 运行出错", cause);
                     }
                 }
                 sb.append(runTask.sb);
@@ -216,7 +217,7 @@ public class FormulaService implements InitializingBean {
                     sb.append(message);
                     continue;
                 }
-                if (!runTask.running) {
+                if (!runTask.isRunning()) {
                     // false 表示运行不成功，所以没有结果
                     continue;
                 }
@@ -241,21 +242,20 @@ public class FormulaService implements InitializingBean {
             Thread.currentThread().interrupt();
             log.warn("运行中止", e);
             for (var value : taskMap.values()) {
-                value.running = false;
+                value.setResult(false);
             }
         }
-        valueMap.putAll(cache);
-        return sb.toString();
+        return cache;
     }
 
-    private void runTask(LocalDateTime time, RunTask task,
+    private void runTask(LocalDateTime time, LuaContext task,
             Map<Long, CompletableFuture<?>> futureMap, Queue<Long> queue) {
         var argId = task.formulaArg.getId();
         var future = Threads.runAsync(() -> runLua(task, time))
                 .orTimeout(10, TimeUnit.SECONDS)
                 .whenComplete((r, e) -> {
                     if (e != null) {
-                        task.running = false;
+                        task.setResult(false);
                     }
                     queue.add(argId);
                 });
@@ -263,14 +263,14 @@ public class FormulaService implements InitializingBean {
     }
 
     /// 当公式本身不需要输入或输入全部准备好时代表可以运行，则会返回 RunTask (!= null)
-    private RunTask handleArg(DefineFormula formula, DefineFormulaArg formulaArg, Cache cache) {
+    private LuaContext handleArg(DefineFormula formula, DefineFormulaArg formulaArg, LuaCache cache) {
         if (formula == null) {
             return null;
         }
         if (formulaArg.getOutKey() == null) {
             return null;
         }
-        var task = newTask(formula, formulaArg, cache);
+        var task = new LuaContext(formula, formulaArg, cache);
         var inKeys = task.inKeys;
         int argCount = formula.getArgCount();
         for (var i = 0; i < argCount; i++) {
@@ -286,113 +286,88 @@ public class FormulaService implements InitializingBean {
         return task;
     }
 
-    @RequiredArgsConstructor
-    public static final class RunTask {
-        public final DefineFormula formula;
-        public final DefineFormulaArg formulaArg;
-        public final Cache cache;
-        private final Set<String> inKeys;
-        public final StringBuilder sb;
-        private volatile boolean running = true;
-
-        @Override
-        public int hashCode() {
-            return Long.hashCode(formulaArg.getId());
+    public void runLua(LuaContext task, LocalDateTime time) {
+        // 这里可以考虑池化技术，节省每次计算新建 Lua 环境的开销
+        try (var L = createLua(time, task)) {
+            loadArg(task, time, L);
+            if (!task.isRunning()) {
+                // 外部修改状态跳过计算
+                return;
+            }
+            var values = task.run(L);
+            if (!task.isRunning()) {
+                // 外部修改状态跳过计算
+                return;
+            }
+            var sb = task.sb;
+            if (values.length < 1) {
+                task.setResult(false);
+                sb.append("无返回值");
+                return;
+            }
+            var luaValue = values[0];
+            if (luaValue.type() == Lua.LuaType.NUMBER) {
+                var formulaArg = task.formulaArg;
+                var timeType = formulaArg.getTimeType();
+                var outKey = formulaArg.getOutKey();
+                task.setResult(true);
+                var value = luaValue.toNumber();
+                // 可能会有部分测点未定义，但是有其他公式依赖
+                task.cache.putValue(outKey, value);
+                setByTime(outKey, timeType, time, value, 1);
+                sb.append("return ").append(outKey).append(" = ").append(value).append("\n");
+            } else {
+                task.setResult(false);
+                sb.append("返回值不是数字，跳过结果设置");
+            }
         }
-
-        @Override
-        public boolean equals(Object obj) {
-            return obj instanceof RunTask o && formulaArg.getId().equals(o.formulaArg.getId());
-        }
     }
 
-    public RunTask newTask(DefineFormula formula, DefineFormulaArg formulaArg) {
-        return newTask(formula, formulaArg, new Cache());
-    }
-
-    private static RunTask newTask(DefineFormula formula, DefineFormulaArg formulaArg, Cache cache) {
-        var task = new RunTask(formula, formulaArg, cache, new HashSet<>(), new StringBuilder());
-        task.sb.append("\n").append(formula.getId()).append("-").append(formulaArg.getOutKey()).append(":\n");
-        return task;
-    }
-
-    public static final class Cache extends ConcurrentHashMap<String, Double> {
-    }
-
-    public void runLua(RunTask task, LocalDateTime time) {
+    private void loadArg(LuaContext task, LocalDateTime time, Lua L) {
         var formula = task.formula;
         var formulaArg = task.formulaArg;
         var sb = task.sb;
         var timeType = formulaArg.getTimeType();
         var outKey = formulaArg.getOutKey();
         int argCount = formula.getArgCount();
-        try (var L = createLua(time, timeType, task)) {
-            LuaUtil.set(L, "measOut", outKey);
-            for (var i = 0; i < argCount; i++) {
-                var inKey = formulaArg.getInKey(i);
-                var type = formula.getType(i);
-                var argN = "arg" + i;
-                switch (type) {
-                    case DefineFormula.TYPE_MEAS_KEY -> {
-                        LuaUtil.set(L, "arg" + i, inKey);
-                        sb.append(argN).append(" = '").append(inKey).append("'");
-                        if (inKey == null) {
-                            // 所有参数必须不为空，否则不进入计算
-                            sb.append(argN).append(" 绑定为空，跳过计算\n");
-                            return;
-                        }
-                        // 可能会有部分测点未定义，但是有其他公式输出
-                        var value = task.cache.get(inKey);
-                        if (value == null) {
-                            // 理论上所有 inKey 都在 cache 里，但是为了防止后续出现不在cache的情况，加上取值
-                            var measValue = getByTime(inKey, timeType, time);
-                            // Lua 中依次对应 arg0 ~ argN
-                            value = measValue.getValue();
-                        }
-                        var name = "value" + i;
-                        LuaUtil.set(L, name, value);
-                        sb.append("; ").append(name).append(" = ").append(value);
+        LuaUtil.set(L, "measOut", outKey);
+        for (var i = 0; i < argCount; i++) {
+            var inKey = formulaArg.getInKey(i);
+            var type = formula.getType(i);
+            var argN = "arg" + i;
+            switch (type) {
+                case DefineFormula.TYPE_MEAS_KEY -> {
+                    LuaUtil.set(L, "arg" + i, inKey);
+                    sb.append(argN).append(" = '").append(inKey).append("'");
+                    if (inKey == null) {
+                        // 所有参数必须不为空，否则不进入计算
+                        sb.append(argN).append(" 绑定为空，跳过计算\n");
+                        task.setResult(false);
+                        return;
                     }
-                    case DefineFormula.TYPE_STRING -> {
-                        LuaUtil.set(L, "arg" + i, inKey);
-                        sb.append(argN).append(" = '").append(inKey).append("'");
+                    // 可能会有部分测点未定义，但是有其他公式输出
+                    var value = task.cache.getValue(inKey);
+                    if (value == null) {
+                        // 理论上所有 inKey 都在 cache 里，但是为了防止后续出现不在cache的情况，加上取值
+                        var measValue = getByTime(inKey, timeType, time);
+                        // Lua 中依次对应 arg0 ~ argN
+                        value = measValue.getValue();
                     }
-                    case DefineFormula.TYPE_NUMBER -> {
-                        var valueOf = Double.valueOf(inKey);
-                        LuaUtil.set(L, "arg" + i, valueOf);
-                        sb.append(argN).append(" = ").append(inKey);
-                    }
+                    var name = "value" + i;
+                    LuaUtil.set(L, name, value);
+                    sb.append("; ").append(name).append(" = ").append(value);
                 }
-                sb.append("\n");
+                case DefineFormula.TYPE_STRING -> {
+                    LuaUtil.set(L, "arg" + i, inKey);
+                    sb.append(argN).append(" = '").append(inKey).append("'");
+                }
+                case DefineFormula.TYPE_NUMBER -> {
+                    var valueOf = Double.valueOf(inKey);
+                    LuaUtil.set(L, "arg" + i, valueOf);
+                    sb.append(argN).append(" = ").append(inKey);
+                }
             }
-            LuaValue[] values;
-            try {
-                values = L.eval(formula.getLuaScript());
-            } catch (LuaException e) {
-                task.running = false;
-                sb.append("lua脚本运行出错：").append(e.getMessage());
-                throw new RuntimeException("lua脚本运行出错", e);
-            }
-            if (!task.running) {
-                // 外部修改状态跳过计算
-                return;
-            }
-            if (values.length < 1) {
-                task.running = false;
-                sb.append("无返回值");
-                return;
-            }
-            var luaValue = values[0];
-            if (luaValue.type() == Lua.LuaType.NUMBER) {
-                var value = luaValue.toNumber();
-                // 可能会有部分测点未定义，但是有其他公式依赖
-                task.cache.put(outKey, value);
-                setByTime(outKey, timeType, time, value, 1);
-                sb.append("return ").append(outKey).append(" = ").append(value).append("\n");
-            } else {
-                task.running = false;
-                sb.append("返回值不是数字，跳过结果设置");
-            }
+            sb.append("\n");
         }
     }
 
@@ -417,7 +392,7 @@ public class FormulaService implements InitializingBean {
         }
     }
 
-    private Lua createLua(LocalDateTime time, TimeType timeType, RunTask task) {
+    private Lua createLua(LocalDateTime time, LuaContext task) {
         var L = new LuaJit();
         L.openLibrary("table");
         L.openLibrary("math");
@@ -428,9 +403,10 @@ public class FormulaService implements InitializingBean {
             return 0;
         });
         LuaUtil.set(L, "isRunning", (JFunction) l -> {
-            l.push(task.running);
+            l.push(task.isRunning());
             return 1;
         });
+        var timeType = task.formulaArg.getTimeType();
         LuaUtil.set(L, "timeType", timeType.name());
         LuaUtil.set(L, "datetime", time.toString());
         LuaUtil.set(L, "date", Map.of(
@@ -458,18 +434,18 @@ public class FormulaService implements InitializingBean {
         LuaUtil.set(L, "double", map);
         LuaUtil.set(L, "getData", (JFunction) l -> {
             var measKey = l.get().toString();
-            var value = task.cache.get(measKey);
+            var value = task.cache.getValue(measKey);
             if (value == null) {
                 // 默认情况下应该所有程序都会有
                 var measValue = getByTime(measKey, timeType, time);
                 value = measValue.getValue();
-                task.cache.put(measKey, value);
+                task.cache.putValue(measKey, value);
             }
             l.push(value);
             return 1;
         });
         LuaUtil.set(L, "getData_osp", (JFunction) l -> {
-            var measKey = l.get();
+            var measKey = l.get().toString();
             l.load("local x = ...;print('getData_osp: ' .. x)");
             l.push(measKey);
             l.pCall(1, 0);

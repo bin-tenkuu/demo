@@ -51,11 +51,11 @@
             <artifactId>spring-boot-starter-data-jpa</artifactId>
         </dependency> -->
         <!-- Hibernate 社区方言包 -->
-        <dependency>
+        <!-- <dependency>
             <groupId>org.hibernate.orm</groupId>
             <artifactId>hibernate-community-dialects</artifactId>
             <version>6.4.3.Final</version>
-        </dependency>
+        </dependency> -->
         <dependency>
             <groupId>com.baomidou</groupId>
             <artifactId>mybatis-plus-spring-boot4-starter</artifactId>

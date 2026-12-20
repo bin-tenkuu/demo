@@ -24,12 +24,14 @@ const timeType = ref('day')
 const runLoading = ref(false)
 const runError = ref('')
 const runValues = ref({})
+const runResults = ref({})
 
 async function load() {
   loading.value = true
   error.value = ''
   runError.value = ''
   runValues.value = {}
+  runResults.value = {}
   try {
     const res = await fetch(`/api/DefineFormula/graph?timeType=${encodeURIComponent(timeType.value)}`)
     const body = await res.json()
@@ -79,9 +81,11 @@ async function runAll() {
     const body = await res.json()
     if (!res.ok) throw new Error(body?.message || `请求失败 (${res.status})`)
     if (body?.code !== undefined && body.code !== 200) throw new Error(body.message || '请求失败')
-    runValues.value = body?.data?.cache ?? {}
+    runValues.value = body?.data?.valueCache ?? {}
+    runResults.value = body?.data?.resultCache ?? {}
   } catch (e) {
     runValues.value = {}
+    runResults.value = {}
     runError.value = e.message
   } finally {
     runLoading.value = false
@@ -90,6 +94,18 @@ async function runAll() {
 
 function hasValue(key) {
   return key != null && Object.prototype.hasOwnProperty.call(runValues.value, key)
+}
+
+function runResult(node) {
+  if (node?.argId == null) return null
+  const results = runResults.value
+  if (!Object.prototype.hasOwnProperty.call(results, node.argId)) return null
+  return Boolean(results[node.argId])
+}
+
+function resultLabel(result) {
+  if (result === null) return '未运行'
+  return result ? '运行成功' : '运行失败'
 }
 
 function formatValue(value) {
@@ -345,7 +361,11 @@ onMounted(load)
             v-for="node in layout.nodes"
             :key="node.id"
             class="node"
-            :class="{selected: selectedId === node.id}"
+            :class="{
+              selected: selectedId === node.id,
+              'run-ok': runResult(node) === true,
+              'run-fail': runResult(node) === false,
+            }"
             :opacity="isNodeActive(node.id) ? 1 : 0.25"
             @click="selectNode(node)"
           >
@@ -368,6 +388,16 @@ onMounted(load)
             <text :x="node.x + 10" :y="node.y + 20" class="node-title">
               {{ truncate(node.description, 14) }}
                 <tspan class="node-sub"> #{{ node.formulaId }}</tspan>
+            </text>
+            <text
+              v-if="runResult(node) !== null"
+              :x="node.x + node.w - 8"
+              :y="node.y + 20"
+              text-anchor="end"
+              class="run-badge"
+              :class="runResult(node) ? 'run-ok' : 'run-fail'"
+            >
+              {{ resultLabel(runResult(node)) }}
             </text>
 
             <template v-if="(node.inKeys ?? []).length > 0">
@@ -442,6 +472,10 @@ onMounted(load)
           {{ hasValue(selectedNode.outKey) ? formatValue(runValues[selectedNode.outKey]) : '-' }}
         </div>
         <div class="detail-row">
+          <span>运行结果</span>
+          {{ resultLabel(runResult(selectedNode)) }}
+        </div>
+        <div class="detail-row">
           <span>输入 Key</span>
           <ul class="detail-list">
             <li v-for="(key, idx) in selectedNode.inKeys" :key="idx">
@@ -503,6 +537,29 @@ onMounted(load)
   stroke: #4f46e5;
   stroke-width: 2.5;
   filter: drop-shadow(0 0 4px rgba(79, 70, 229, 0.5));
+}
+
+.node.run-ok rect {
+  stroke: #10b981;
+  fill: #f0fdf4;
+}
+
+.node.run-fail rect {
+  stroke: #ef4444;
+  fill: #fef2f2;
+}
+
+.run-badge {
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.run-badge.run-ok {
+  fill: #059669;
+}
+
+.run-badge.run-fail {
+  fill: #dc2626;
 }
 
 .divider {
