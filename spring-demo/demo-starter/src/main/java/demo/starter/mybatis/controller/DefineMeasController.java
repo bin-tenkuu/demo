@@ -39,7 +39,6 @@ public class DefineMeasController {
     @PostMapping("/insert")
     public ResultModel<?> insert(@RequestBody @Valid DefineMeas meas) {
         mapper.insert(meas);
-        formulaService.putMeas(meas);
         return ResultModel.success();
     }
 
@@ -47,7 +46,7 @@ public class DefineMeasController {
     @PostMapping("/updateByIdAndType")
     public ResultModel<?> updateByIdAndType(@RequestBody @Valid DefineMeas meas) {
         mapper.updateByIdAndType(meas);
-        formulaService.putMeas(meas);
+        formulaService.clearMeas(meas.getTimeType());
         return ResultModel.success();
     }
 
@@ -65,6 +64,7 @@ public class DefineMeasController {
             mapper.insert(meas);
         }
         formulaService.afterPropertiesSet();
+        formulaService.clearMeas(meas.getTimeType());
         return ResultModel.success();
     }
 
@@ -72,13 +72,15 @@ public class DefineMeasController {
     @PostMapping("/deleteByIdAndType")
     public ResultModel<?> deleteByIdAndType(@RequestBody DefineMeas meas) {
         mapper.deleteByIdAndType(meas.getMeasKey(), meas.getTimeType());
+        formulaService.clearMeas(meas.getTimeType());
         return ResultModel.success();
     }
 
     @Operation(summary = "删除全部时间类型")
     @PostMapping("/deleteById")
-    public ResultModel<?> deleteById(@RequestBody DefineMeas measDefine) {
-        mapper.deleteById(measDefine.getMeasKey());
+    public ResultModel<?> deleteById(@RequestBody DefineMeas meas) {
+        mapper.deleteById(meas.getMeasKey());
+        formulaService.clearMeas(meas.getTimeType());
         return ResultModel.success();
     }
 

@@ -11,7 +11,6 @@ import demo.starter.mybatis.model.FormulaGraph;
 import demo.starter.mybatis.query.DefineFormulaQuery;
 import demo.starter.mybatis.service.FormulaService;
 import demo.starter.mybatis.service.lua.LuaCache;
-import demo.starter.mybatis.service.lua.LuaContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -69,7 +68,7 @@ public class DefineFormulaController {
     @PostMapping("/deleteById")
     public ResultModel<?> deleteById(@RequestBody DefineFormula formula) {
         mapper.deleteById(formula.getId());
-        argMapper.deleteById(formula.getId());
+        argMapper.deleteByFormulaId(formula.getId());
         return ResultModel.success();
     }
 
@@ -79,11 +78,8 @@ public class DefineFormulaController {
         var timeType = argRun.getTimeType();
         var curr = timeType.truncatedTo(argRun.getTime());
         var argId = argRun.getArgId();
-        var formulaArg = argMapper.selectById(argId);
-        var formula = mapper.selectById(formulaArg.getFormulaId());
-        var task = new LuaContext(formula, formulaArg, new LuaCache());
-        formulaService.runLua(task, curr);
-        return ResultModel.success(task.cache);
+        var cache = formulaService.runLuaOne(curr, argId);
+        return ResultModel.success(cache);
     }
 
     @Operation(summary = "公式-运行全部一次")

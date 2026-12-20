@@ -47,12 +47,16 @@ public class FormulaService implements InitializingBean {
         measMapper.selectAll(context -> putMeas(context.getResultObject()));
     }
 
-    public void putMeas(DefineMeas meas) {
+    private void putMeas(DefineMeas meas) {
         if (meas == null) {
             return;
         }
         measMap.computeIfAbsent(meas.getTimeType(), k -> new ConcurrentHashMap<>())
                 .put(meas.getMeasKey(), meas);
+    }
+
+    public void clearMeas(TimeType timeType) {
+        measMap.remove(timeType);
     }
 
     public FormulaGraph buildGraph(TimeType timeType) {
@@ -197,18 +201,7 @@ public class FormulaService implements InitializingBean {
                 var argId = queue.take();
                 var runTask = taskMap.remove(argId);
                 var formulaArg = runTask.formulaArg;
-                String message;
-                {
-                    var future = futureMap.remove(argId);
-                    try {
-                        future.get();
-                        message = null;
-                    } catch (ExecutionException e) {
-                        var cause = e.getCause();
-                        message = "运行出错：" + cause.getMessage() + "\n";
-                        log.warn("lua 运行出错", cause);
-                    }
-                }
+                String message = waitFuture(futureMap.remove(argId));
                 sb.append(runTask.sb);
                 var outKey = formulaArg.getOutKey();
                 var taskSet = inKeyMap.remove(outKey);
@@ -246,6 +239,39 @@ public class FormulaService implements InitializingBean {
             }
         }
         return cache;
+    }
+
+    public LuaCache runLuaOne(LocalDateTime time, Long argId) {
+        var cache = new LuaCache();
+        var sb = cache.log;
+        var futureMap = new HashMap<Long, CompletableFuture<?>>();
+        var formulaArg = formulaArgMapper.selectById(argId);
+        var formula = formulaMapper.selectById(formulaArg.getFormulaId());
+        var task = handleArg(formula, formulaArg, cache);
+        var queue = new LinkedBlockingQueue<Long>();
+        runTask(time, task, futureMap, queue);
+        try {
+            String message = waitFuture(futureMap.remove(argId));
+            sb.append(task.sb);
+            if (message != null) {
+                sb.append(message);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("运行中止", e);
+        }
+        return cache;
+    }
+
+    private String waitFuture(Future<?> future) throws InterruptedException {
+        try {
+            future.get();
+            return null;
+        } catch (ExecutionException e) {
+            var cause = e.getCause();
+            log.warn("lua 运行出错", cause);
+            return "运行出错：" + cause.getMessage() + "\n";
+        }
     }
 
     private void runTask(LocalDateTime time, LuaContext task,
@@ -286,7 +312,7 @@ public class FormulaService implements InitializingBean {
         return task;
     }
 
-    public void runLua(LuaContext task, LocalDateTime time) {
+    private void runLua(LuaContext task, LocalDateTime time) {
         // 这里可以考虑池化技术，节省每次计算新建 Lua 环境的开销
         try (var L = createLua(time, task)) {
             loadArg(task, time, L);
@@ -307,11 +333,16 @@ public class FormulaService implements InitializingBean {
             }
             var luaValue = values[0];
             if (luaValue.type() == Lua.LuaType.NUMBER) {
+                var value = luaValue.toNumber();
+                if (!Double.isFinite(value)) {
+                    task.setResult(false);
+                    sb.append("返回值是 NaN 或 Infinity");
+                    return;
+                }
+                task.setResult(true);
                 var formulaArg = task.formulaArg;
                 var timeType = formulaArg.getTimeType();
                 var outKey = formulaArg.getOutKey();
-                task.setResult(true);
-                var value = luaValue.toNumber();
                 // 可能会有部分测点未定义，但是有其他公式依赖
                 task.cache.putValue(outKey, value);
                 setByTime(outKey, timeType, time, value, 1);
@@ -348,7 +379,7 @@ public class FormulaService implements InitializingBean {
                     // 可能会有部分测点未定义，但是有其他公式输出
                     var value = task.cache.getValue(inKey);
                     if (value == null) {
-                        // 理论上所有 inKey 都在 cache 里，但是为了防止后续出现不在cache的情况，加上取值
+                        // 运行全部公式时所有 inKey 都在 cache 里，单独运行公式时在这里获取
                         var measValue = getByTime(inKey, timeType, time);
                         // Lua 中依次对应 arg0 ~ argN
                         value = measValue.getValue();
