@@ -362,14 +362,17 @@ public class FormulaService implements InitializingBean {
         var outKey = formulaArg.getOutKey();
         int argCount = formula.getArgCount();
         LuaUtil.set(L, "measOut", outKey);
+        sb.append("measOut = '").append(outKey).append("'\n");
         for (var i = 0; i < argCount; i++) {
             var inKey = formulaArg.getInKey(i);
             var type = formula.getType(i);
             var argN = "arg" + i;
+            LuaUtil.set(L, argN, inKey);
+            sb.append(argN).append(" = '").append(inKey).append("'");
+            Double value;
+            var valueN = "value" + i;
             switch (type) {
                 case DefineFormula.TYPE_MEAS_KEY -> {
-                    LuaUtil.set(L, "arg" + i, inKey);
-                    sb.append(argN).append(" = '").append(inKey).append("'");
                     if (inKey == null) {
                         // 所有参数必须不为空，否则不进入计算
                         sb.append(argN).append(" 绑定为空，跳过计算\n");
@@ -377,26 +380,20 @@ public class FormulaService implements InitializingBean {
                         return;
                     }
                     // 可能会有部分测点未定义，但是有其他公式输出
-                    var value = task.cache.getValue(inKey);
+                    value = task.cache.getValue(inKey);
                     if (value == null) {
                         // 运行全部公式时所有 inKey 都在 cache 里，单独运行公式时在这里获取
                         var measValue = getByTime(inKey, timeType, time);
                         // Lua 中依次对应 arg0 ~ argN
                         value = measValue.getValue();
                     }
-                    var name = "value" + i;
-                    LuaUtil.set(L, name, value);
-                    sb.append("; ").append(name).append(" = ").append(value);
                 }
-                case DefineFormula.TYPE_STRING -> {
-                    LuaUtil.set(L, "arg" + i, inKey);
-                    sb.append(argN).append(" = '").append(inKey).append("'");
-                }
-                case DefineFormula.TYPE_NUMBER -> {
-                    var valueOf = Double.valueOf(inKey);
-                    LuaUtil.set(L, "arg" + i, valueOf);
-                    sb.append(argN).append(" = ").append(inKey);
-                }
+                case DefineFormula.TYPE_NUMBER -> value = Double.valueOf(inKey);
+                default -> value = null;
+            }
+            if (value != null) {
+                LuaUtil.set(L, valueN, value);
+                sb.append("; ").append(valueN).append(" = ").append(value);
             }
             sb.append("\n");
         }
