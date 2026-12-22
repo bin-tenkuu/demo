@@ -374,7 +374,7 @@ public class FormulaService implements InitializingBean {
             var sb = task.sb;
             if (values.length < 1) {
                 task.setResult(false);
-                sb.append("无返回值");
+                sb.append("无返回值\n");
                 return;
             }
             var luaValue = values[0];
@@ -382,7 +382,7 @@ public class FormulaService implements InitializingBean {
                 var value = luaValue.toNumber();
                 if (!Double.isFinite(value)) {
                     task.setResult(false);
-                    sb.append("返回值是 NaN 或 Infinity");
+                    sb.append("返回值是 NaN 或 Infinity\n");
                     return;
                 }
                 task.setResult(true);
@@ -397,7 +397,7 @@ public class FormulaService implements InitializingBean {
                 sb.append("return ").append(outKey).append(" = ").append(value).append("\n");
             } else {
                 task.setResult(false);
-                sb.append("返回值不是数字，跳过结果设置");
+                sb.append("返回值不是数字，跳过结果设置\n");
             }
         }
     }
