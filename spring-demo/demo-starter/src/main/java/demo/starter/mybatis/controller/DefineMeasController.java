@@ -2,6 +2,7 @@ package demo.starter.mybatis.controller;
 
 import demo.core.enums.TimeType;
 import demo.core.model.ChartModel;
+import demo.core.model.RequestModel;
 import demo.core.model.ResultModel;
 import demo.starter.mybatis.entity.DefineMeas;
 import demo.starter.mybatis.mapper.DefineMeasMapper;
@@ -39,48 +40,58 @@ public class DefineMeasController {
     @PostMapping("/insert")
     public ResultModel<?> insert(@RequestBody @Valid DefineMeas meas) {
         mapper.insert(meas);
+        formulaService.putMeas(meas);
         return ResultModel.success();
     }
 
-    @Operation(summary = "修改本时间类型")
-    @PostMapping("/updateByIdAndType")
-    public ResultModel<?> updateByIdAndType(@RequestBody @Valid DefineMeas meas) {
-        mapper.updateByIdAndType(meas);
-        formulaService.clearMeas(meas.getTimeType());
-        return ResultModel.success();
-    }
-
-    @Operation(summary = "修改全部时间类型")
-    @PostMapping("/updateById")
-    public ResultModel<?> updateById(@RequestBody @Valid DefineMeas meas) {
+    @Operation(summary = "修改")
+    @PostMapping("/update")
+    public ResultModel<?> update(@RequestBody @Valid DefineMeas meas) {
+        var old = mapper.selectById(meas.getId());
+        formulaService.clearMeas(old);
         mapper.updateById(meas);
+        formulaService.putMeas(meas);
+        return ResultModel.success();
+    }
+
+    @Operation(summary = "生成同测点ID")
+    @PostMapping("/updateByMeasKey")
+    public ResultModel<?> updateByMeasKey(@RequestBody @Valid RequestModel<Long> model) {
+        var id = model.getData();
+        var meas = mapper.selectById(id);
         var set = EnumSet.allOf(TimeType.class);
-        var defineMeas = mapper.listById(meas.getMeasKey());
+        var defineMeas = mapper.listByMeasKey(meas.getMeasKey());
         for (var define : defineMeas) {
             set.remove(define.getTimeType());
         }
         for (var type : set) {
+            meas = meas.clone();
+            meas.setId(null);
             meas.setTimeType(type);
             mapper.insert(meas);
+            formulaService.putMeas(meas);
         }
-        formulaService.afterPropertiesSet();
-        formulaService.clearMeas(meas.getTimeType());
         return ResultModel.success();
     }
 
-    @Operation(summary = "删除本时间类型")
-    @PostMapping("/deleteByIdAndType")
-    public ResultModel<?> deleteByIdAndType(@RequestBody DefineMeas meas) {
-        mapper.deleteByIdAndType(meas.getMeasKey(), meas.getTimeType());
-        formulaService.clearMeas(meas.getTimeType());
+    @Operation(summary = "删除")
+    @PostMapping("/delete")
+    public ResultModel<?> delete(@RequestBody @Valid RequestModel<Long> model) {
+        var id = model.getData();
+        var meas = mapper.selectById(id);
+        mapper.deleteById(id);
+        formulaService.clearMeas(meas);
         return ResultModel.success();
     }
 
-    @Operation(summary = "删除全部时间类型")
-    @PostMapping("/deleteById")
-    public ResultModel<?> deleteById(@RequestBody DefineMeas meas) {
-        mapper.deleteById(meas.getMeasKey());
-        formulaService.clearMeas(meas.getTimeType());
+    @Operation(summary = "删除同测点ID")
+    @PostMapping("/deleteByMeasKey")
+    public ResultModel<?> deleteByMeasKey(@RequestBody @Valid RequestModel<String> model) {
+        var measKey = model.getData();
+        for (var defineMeas : mapper.listByMeasKey(measKey)) {
+            mapper.deleteById(defineMeas);
+            formulaService.clearMeas(defineMeas);
+        }
         return ResultModel.success();
     }
 

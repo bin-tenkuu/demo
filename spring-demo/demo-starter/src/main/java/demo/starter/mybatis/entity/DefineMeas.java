@@ -1,6 +1,7 @@
 package demo.starter.mybatis.entity;
 
 import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import demo.core.enums.TimeType;
 import jakarta.validation.Valid;
@@ -17,7 +18,9 @@ import lombok.Setter;
 @Setter
 @Valid
 @TableName("define_meas")
-public class DefineMeas {
+public class DefineMeas implements Cloneable{
+    @TableId
+    private Long id;
     @NotEmpty(message = "测点ID 必填")
     @TableField(MEAS_KEY)
     private String measKey;
@@ -56,4 +59,13 @@ public class DefineMeas {
     @TableField(HISTORY_ID_NAME)
     private String historyIdName;
     public static final String HISTORY_ID_NAME = "history_id_name";
+
+    @Override
+    public DefineMeas clone() {
+        try {
+            return (DefineMeas) super.clone();
+        } catch (CloneNotSupportedException e) {
+            throw new AssertionError();
+        }
+    }
 }

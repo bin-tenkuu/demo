@@ -25,6 +25,7 @@ const form = reactive(emptyForm())
 
 function emptyForm() {
   return {
+    id: null,
     measKey: '',
     timeType: 'day',
     name: '',
@@ -134,6 +135,7 @@ function closeModal() {
 
 function buildFormPayload() {
   return {
+    id: form.id,
     measKey: form.measKey,
     timeType: form.timeType,
     name: form.name || null,
@@ -163,11 +165,11 @@ async function insert() {
   }
 }
 
-async function updateByIdAndType() {
+async function update() {
   saving.value = true
   error.value = ''
   try {
-    await post('/api/DefineMeas/updateByIdAndType', buildFormPayload())
+    await post('/api/DefineMeas/update', buildFormPayload())
     closeModal()
     await load()
   } catch (e) {
@@ -177,28 +179,10 @@ async function updateByIdAndType() {
   }
 }
 
-async function updateById() {
-  saving.value = true
+async function updateByMeasKey(item) {
   error.value = ''
   try {
-    await post('/api/DefineMeas/updateById', buildFormPayload())
-    closeModal()
-    await load()
-  } catch (e) {
-    error.value = e.message
-  } finally {
-    saving.value = false
-  }
-}
-
-async function deleteByIdAndType(item) {
-  if (!window.confirm(`确定删除 ${item.measKey} (${item.timeType}) 吗？`)) return
-  error.value = ''
-  try {
-    await post('/api/DefineMeas/deleteByIdAndType', {
-      measKey: item.measKey,
-      timeType: item.timeType,
-    })
+    await post('/api/DefineMeas/updateByMeasKey', { data: item.id })
     await load()
   } catch (e) {
     error.value = e.message
@@ -206,10 +190,21 @@ async function deleteByIdAndType(item) {
 }
 
 async function deleteById(item) {
+  if (!window.confirm(`确定删除 ${item.measKey} (${item.timeType}) 吗？`)) return
+  error.value = ''
+  try {
+    await post('/api/DefineMeas/delete', { data: item.id })
+    await load()
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+async function deleteByMeasKey(item) {
   if (!window.confirm(`确定删除 ${item.measKey} 的全部时间类型吗？`)) return
   error.value = ''
   try {
-    await post('/api/DefineMeas/deleteById', { measKey: item.measKey })
+    await post('/api/DefineMeas/deleteByMeasKey', { data: item.measKey })
     await load()
   } catch (e) {
     error.value = e.message
@@ -427,8 +422,9 @@ onMounted(() => load(1))
               <div class="row actions">
                 <button @click="openData(item)">查看数据</button>
                 <button @click="openEdit(item)">编辑</button>
-                <button @click="deleteByIdAndType(item)">删除本类型</button>
-                <button @click="deleteById(item)">删除全部</button>
+                <button @click="updateByMeasKey(item)">生成同测点ID</button>
+                <button @click="deleteById(item)">删除</button>
+                <button @click="deleteByMeasKey(item)">删除同测点ID</button>
               </div>
             </td>
           </tr>
@@ -521,11 +517,8 @@ onMounted(() => load(1))
             <button :disabled="saving" @click="closeModal">取消</button>
           </template>
           <template v-else>
-            <button class="primary" :disabled="saving" @click="updateByIdAndType">
-              修改本时间类型
-            </button>
-            <button class="primary" :disabled="saving" @click="updateById">
-              修改全部时间类型
+            <button class="primary" :disabled="saving" @click="update">
+              修改
             </button>
             <button :disabled="saving" @click="closeModal">取消</button>
           </template>

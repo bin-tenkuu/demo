@@ -9,59 +9,6 @@
         history_time_name, history_id_name
     </sql>
 
-    <insert id="insert">
-        insert into define_meas (
-            meas_key, time_type, name, table_no, column_no, raw_key,
-            history_table_name, history_value_name, history_quality_name,
-            history_time_name, history_id_name)
-        values (
-            #{measKey}, #{timeType}, #{name}, #{tableNo}, #{columnNo}, #{rawKey},
-            #{historyTableName}, #{historyValueName}, #{historyQualityName},
-            #{historyTimeName}, #{historyIdName})
-    </insert>
-
-    <delete id="deleteById">
-        delete
-        from define_meas
-        where meas_key = #{measKey}
-    </delete>
-
-    <delete id="deleteByIdAndType">
-        delete
-        from define_meas
-        where meas_key = #{measKey}
-          and time_type = #{timeType}
-    </delete>
-
-    <update id="updateById">
-        update define_meas
-        set name = #{name},
-            table_no = #{tableNo},
-            column_no = #{columnNo},
-            raw_key = #{rawKey},
-            history_table_name = #{historyTableName},
-            history_value_name = #{historyValueName},
-            history_quality_name = #{historyQualityName},
-            history_time_name = #{historyTimeName},
-            history_id_name = #{historyIdName}
-        where meas_key = #{measKey}
-    </update>
-
-    <update id="updateByIdAndType">
-        update define_meas
-        set name = #{name},
-            table_no = #{tableNo},
-            column_no = #{columnNo},
-            raw_key = #{rawKey},
-            history_table_name = #{historyTableName},
-            history_value_name = #{historyValueName},
-            history_quality_name = #{historyQualityName},
-            history_time_name = #{historyTimeName},
-            history_id_name = #{historyIdName}
-        where meas_key = #{measKey}
-          and time_type = #{timeType}
-    </update>
-
     <select id="selectPage" resultType="demo.starter.mybatis.entity.DefineMeas">
         select
         <include refid="Base_Column_List"/>
@@ -69,7 +16,7 @@
         ${ew.customSqlSegment}
     </select>
 
-    <select id="listById" resultType="demo.starter.mybatis.entity.DefineMeas">
+    <select id="listByMeasKey" resultType="demo.starter.mybatis.entity.DefineMeas">
         select
         <include refid="Base_Column_List"/>
         from define_meas
@@ -118,7 +65,7 @@
     </update>
 
     <select id="listMeasKeyName" resultType="demo.starter.mybatis.entity.DefineMeas">
-        select meas_key, name
+        select id, meas_key, name
         from define_meas
         where time_type = #{timeType}
     </select>

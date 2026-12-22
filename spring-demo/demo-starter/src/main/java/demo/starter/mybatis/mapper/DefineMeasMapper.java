@@ -1,8 +1,7 @@
 package demo.starter.mybatis.mapper;
 
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
-import com.baomidou.mybatisplus.core.mapper.Mapper;
-import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.toolkit.Constants;
 import demo.core.enums.TimeType;
 import demo.starter.mybatis.entity.DefineMeas;
@@ -17,25 +16,12 @@ import java.util.List;
  * @author bin
  * @since 2026/12/16
  */
-public interface DefineMeasMapper extends Mapper<DefineMeas> {
+public interface DefineMeasMapper extends BaseMapper<DefineMeas> {
     List<DefineMeas> listMeasKeyName(@Param("timeType") TimeType timeType);
 
     List<String> listUsedMeasKey(@Param("timeType") TimeType timeType);
 
-    void insert(DefineMeas define);
-
-    void deleteById(@Param("measKey") String measKey);
-
-    void deleteByIdAndType(@Param("measKey") String measKey, @Param("timeType") TimeType timeType);
-
-    void updateById(DefineMeas define);
-
-    void updateByIdAndType(DefineMeas define);
-
-    <P extends IPage<DefineMeas>>
-    P selectPage(P page, @Param(Constants.WRAPPER) Wrapper<DefineMeas> queryWrapper);
-
-    List<DefineMeas> listById(@Param("measKey") String measKey);
+    List<DefineMeas> listByMeasKey(@Param("measKey") String measKey);
 
     DefineMeas selectByIdAndType(@Param("measKey") String measKey, @Param("timeType") TimeType timeType);
 

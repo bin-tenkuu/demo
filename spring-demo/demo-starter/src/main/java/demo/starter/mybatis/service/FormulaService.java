@@ -42,7 +42,7 @@ public class FormulaService implements InitializingBean {
     private static final ConcurrentHashMap<Long, byte[]> fnCache = new ConcurrentHashMap<>();
     private static final HashMap<Long, DefineFormula> formulaCache = new HashMap<>();
 
-    private final Map<TimeType, Map<String, DefineMeas>> measMap = new ConcurrentHashMap<>();
+    private final Map<String, Map<TimeType, DefineMeas>> measMap = new HashMap<>();
 
     private final DefineMeasMapper measMapper;
     private final DefineFormulaMapper formulaMapper;
@@ -54,22 +54,26 @@ public class FormulaService implements InitializingBean {
         formulaMapper.selectList(null, context -> putFormula(context.getResultObject()));
     }
 
-    private void putMeas(DefineMeas meas) {
+    public void putMeas(DefineMeas meas) {
         if (meas == null) {
             return;
         }
-        measMap.computeIfAbsent(meas.getTimeType(), k -> new ConcurrentHashMap<>())
-                .put(meas.getMeasKey(), meas);
+        measMap.computeIfAbsent(meas.getMeasKey(), k -> new EnumMap<>(TimeType.class))
+                .put(meas.getTimeType(), meas);
     }
 
-    public void clearMeas(TimeType timeType) {
-        measMap.remove(timeType);
+    public void clearMeas(DefineMeas meas) {
+        var map = measMap.get(meas.getMeasKey());
+        if (map == null || map.isEmpty()) {
+            return;
+        }
+        map.remove(meas.getTimeType());
     }
 
     public DefineMeas findMeas(String measKey, TimeType timeType) {
-        var map = measMap.get(timeType);
+        var map = measMap.get(measKey);
         if (map != null) {
-            return map.get(measKey);
+            return map.get(timeType);
         }
         var meas = measMapper.selectByIdAndType(measKey, timeType);
         putMeas(meas);
