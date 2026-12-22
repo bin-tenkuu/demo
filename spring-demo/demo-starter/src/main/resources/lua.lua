@@ -31,20 +31,20 @@ time = { hour = 0, minute = 0, second = 0 }
 
 --- 获取 measKey 对应的值，默认情况下所有输入会自动获取一次值并设置到 argN
 ---@param measKey string 需要取值的 measKey
----@return string 返回 number
+---@return number
 function getData(measKey)
     return 0.0
 end
 --- 获取 measKey 对应的值，osp测点专用，输入校验在绑定时自行确认
 ---@param measKey string 需要取值的 measKey
----@return string 返回 number
+---@return number
 function getData_osp(measKey)
     return 0.0
 end
 
 ---@type string lua脚本执行结束后保存结果的测点id
 measOut = '10001_0001'
----@type number 当公式有 argN 参数时，脚本里会有对应的原始值
+---@type string 当公式有 argN 参数时，脚本里会有对应的原始值
 arg0 = '10001_0001'
 ---@type number 当公式的 typeN = 0|2 时，脚本里会自动读取对应的值/转换对应的值，否则不存在这个变量
 value0 = 0.0

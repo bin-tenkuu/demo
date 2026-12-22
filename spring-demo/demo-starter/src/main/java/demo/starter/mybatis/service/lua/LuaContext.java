@@ -2,6 +2,7 @@ package demo.starter.mybatis.service.lua;
 
 import demo.starter.mybatis.entity.DefineFormula;
 import demo.starter.mybatis.entity.DefineFormulaArg;
+import demo.starter.mybatis.service.FormulaService;
 import lombok.Getter;
 import party.iroiro.luajava.Lua;
 import party.iroiro.luajava.LuaException;
@@ -47,7 +48,7 @@ public final class LuaContext {
 
     public LuaValue[] run(Lua L) {
         try {
-            cache.loadLuaFn(L, formula);
+            FormulaService.loadLuaFn(L, formula);
             return L.get().call();
         } catch (LuaException e) {
             setResult(false);

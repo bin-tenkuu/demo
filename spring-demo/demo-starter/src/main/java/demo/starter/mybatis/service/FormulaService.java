@@ -17,12 +17,14 @@ import demo.starter.util.LuaUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.stereotype.Service;
 import party.iroiro.luajava.JFunction;
 import party.iroiro.luajava.Lua;
 import party.iroiro.luajava.luajit.LuaJit;
 
+import java.nio.ByteBuffer;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.*;
@@ -36,6 +38,10 @@ import java.util.function.Function;
 @Service
 @RequiredArgsConstructor
 public class FormulaService implements InitializingBean {
+    /// formula -> fn字节码缓存
+    private static final ConcurrentHashMap<Long, byte[]> fnCache = new ConcurrentHashMap<>();
+    private static final HashMap<Long, DefineFormula> formulaCache = new HashMap<>();
+
     private final Map<TimeType, Map<String, DefineMeas>> measMap = new ConcurrentHashMap<>();
 
     private final DefineMeasMapper measMapper;
@@ -45,6 +51,7 @@ public class FormulaService implements InitializingBean {
     @Override
     public void afterPropertiesSet() {
         measMapper.selectAll(context -> putMeas(context.getResultObject()));
+        formulaMapper.selectList(null, context -> putFormula(context.getResultObject()));
     }
 
     private void putMeas(DefineMeas meas) {
@@ -59,15 +66,55 @@ public class FormulaService implements InitializingBean {
         measMap.remove(timeType);
     }
 
+    public DefineMeas findMeas(String measKey, TimeType timeType) {
+        var map = measMap.get(timeType);
+        if (map != null) {
+            return map.get(measKey);
+        }
+        var meas = measMapper.selectByIdAndType(measKey, timeType);
+        putMeas(meas);
+        return meas;
+    }
+
+    public void clearFormula(Long formulaId) {
+        formulaCache.remove(formulaId);
+        fnCache.remove(formulaId);
+    }
+
+    public void putFormula(DefineFormula formula) {
+        var formulaId = formula.getId();
+        formulaCache.put(formulaId, formula);
+        fnCache.remove(formulaId);
+    }
+
+    public static void loadLuaFn(Lua L, DefineFormula formula) {
+        var formulaId = formula.getId();
+        var bytes = fnCache.get(formulaId);
+        if (bytes == null) {
+            L.load(formula.getLuaScript());
+            var byteBuffer = L.dump();
+            if (byteBuffer == null) {
+                return;
+            }
+            var dup = byteBuffer.duplicate();
+            bytes = new byte[dup.remaining()];
+            dup.get(bytes);
+            fnCache.putIfAbsent(formulaId, bytes);
+        } else {
+            var buffer = ByteBuffer.allocateDirect(bytes.length);
+            buffer.put(bytes).flip();
+            L.load(buffer, "formula-" + formulaId);
+        }
+    }
+
     public FormulaGraph buildGraph(TimeType timeType) {
-        var formulas = toMap(formulaMapper.selectList(null), DefineFormula::getId);
         var formulaArgs = formulaArgMapper.listByKey(null, timeType, null);
 
         var nodes = new ArrayList<FormulaGraph.Node>(formulaArgs.size());
         // outKey 在定义阶段保证唯一，因此一个 outKey 只对应一个公式节点
         var producers = new HashMap<String, String>(formulaArgs.size());
         for (var arg : formulaArgs) {
-            var formula = formulas.get(arg.getFormulaId());
+            var formula = formulaCache.get(arg.getFormulaId());
             if (formula == null) {
                 continue;
             }
@@ -114,20 +161,10 @@ public class FormulaService implements InitializingBean {
         return new FormulaGraph(nodes, edges);
     }
 
-    public DefineMeas findDefine(String measKey, TimeType timeType) {
-        var map = measMap.get(timeType);
-        if (map != null) {
-            return map.get(measKey);
-        }
-        var meas = measMapper.selectByIdAndType(measKey, timeType);
-        putMeas(meas);
-        return meas;
-    }
-
     @NotNull
     public TimedMeasValue getByTime(String measKey, TimeType timeType, LocalDateTime time) {
         var value = new TimedMeasValue();
-        var meas = findDefine(measKey, timeType);
+        var meas = findMeas(measKey, timeType);
         if (meas != null) {
             var column = new StringBuilder();
             var qw = new QueryWrapper<TimedMeasValue>();
@@ -158,15 +195,20 @@ public class FormulaService implements InitializingBean {
     }
 
     public void setByTime(String measKey, TimeType timeType, LocalDateTime time, double value, int quality) {
-        var meas = findDefine(measKey, timeType);
-        if (meas != null) {
-            measMapper.insertTimedMeasValueSql(meas, time);
-            measMapper.updateTimedMeasValueSql(meas, time, value, quality);
+        var meas = findMeas(measKey, timeType);
+        if (meas == null
+                || meas.getHistoryTableName() == null
+                || meas.getHistoryValueName() == null
+                || meas.getHistoryTimeName() == null
+        ) {
+            return;
         }
+        measMapper.insertTimedMeasValueSql(meas, time);
+        measMapper.updateTimedMeasValueSql(meas, time, value, quality);
     }
 
     public LuaCache runLuaAll(LocalDateTime time, TimeType timeType) {
-        var cache = new LuaCache();
+        var cache = new LuaCache(true);
         var sb = cache.log;
         var futureMap = new HashMap<Long, CompletableFuture<?>>();
         var taskMap = new HashMap<Long, LuaContext>();
@@ -174,11 +216,10 @@ public class FormulaService implements InitializingBean {
         // 同一个测试只会有一个公式产出，由配置时保证没有重复的 outKey
         var inKeyMap = new HashMap<String, Set<LuaContext>>();
         try {
-            Map<Long, DefineFormula> formulaMap = toMap(formulaMapper.selectList(null), DefineFormula::getId);
             var formulaArgs = formulaArgMapper.listByKey(null, timeType, null);
 
             for (var formulaArg : formulaArgs) {
-                var formula = formulaMap.get(formulaArg.getFormulaId());
+                var formula = formulaCache.get(formulaArg.getFormulaId());
                 var task = handleArg(formula, formulaArg, cache);
                 if (task == null) {
                     continue;
@@ -242,12 +283,15 @@ public class FormulaService implements InitializingBean {
     }
 
     public LuaCache runLuaOne(LocalDateTime time, Long argId) {
-        var cache = new LuaCache();
+        var cache = new LuaCache(false);
         var sb = cache.log;
         var futureMap = new HashMap<Long, CompletableFuture<?>>();
         var formulaArg = formulaArgMapper.selectById(argId);
-        var formula = formulaMapper.selectById(formulaArg.getFormulaId());
+        var formula = formulaCache.get(formulaArg.getFormulaId());
         var task = handleArg(formula, formulaArg, cache);
+        if (task == null) {
+            return cache;
+        }
         var queue = new LinkedBlockingQueue<Long>();
         runTask(time, task, futureMap, queue);
         try {
@@ -263,6 +307,7 @@ public class FormulaService implements InitializingBean {
         return cache;
     }
 
+    @Nullable
     private String waitFuture(Future<?> future) throws InterruptedException {
         try {
             future.get();
@@ -289,6 +334,7 @@ public class FormulaService implements InitializingBean {
     }
 
     /// 当公式本身不需要输入或输入全部准备好时代表可以运行，则会返回 RunTask (!= null)
+    @Nullable
     private LuaContext handleArg(DefineFormula formula, DefineFormulaArg formulaArg, LuaCache cache) {
         if (formula == null) {
             return null;

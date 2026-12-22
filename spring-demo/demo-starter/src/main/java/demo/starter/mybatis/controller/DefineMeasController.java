@@ -110,7 +110,7 @@ public class DefineMeasController {
             @RequestParam LocalDateTime start,
             @RequestParam LocalDateTime end
     ) {
-        var define = formulaService.findDefine(measKey, timeType);
+        var define = formulaService.findMeas(measKey, timeType);
         if (define == null) {
             return ResultModel.fail("未找到测点定义");
         }

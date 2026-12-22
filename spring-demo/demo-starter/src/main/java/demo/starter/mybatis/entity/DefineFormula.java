@@ -85,6 +85,22 @@ public class DefineFormula {
     @TableField("type9")
     private Integer type9;
 
+    public String getArg(int n) {
+        return switch (n) {
+            case 0 -> arg0;
+            case 1 -> arg1;
+            case 2 -> arg2;
+            case 3 -> arg3;
+            case 4 -> arg4;
+            case 5 -> arg5;
+            case 6 -> arg6;
+            case 7 -> arg7;
+            case 8 -> arg8;
+            case 9 -> arg9;
+            default -> throw new IllegalArgumentException();
+        };
+    }
+
     public int getType(int n) {
         var i = switch (n) {
             case 0 -> type0;

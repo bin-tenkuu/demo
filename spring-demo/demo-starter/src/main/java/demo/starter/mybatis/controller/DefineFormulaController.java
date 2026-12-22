@@ -53,7 +53,19 @@ public class DefineFormulaController {
     @Operation(summary = "公式-新增")
     @PostMapping("/insert")
     public ResultModel<?> insert(@RequestBody @Valid DefineFormula formula) {
+        int argCount = formula.getArgCount();
+        for (var i = 0; i < argCount; i++) {
+            if (formula.getType(i) == DefineFormula.TYPE_NUMBER) {
+                var arg = formula.getArg(i);
+                try {
+                    Double.valueOf(arg);
+                } catch (NumberFormatException e) {
+                    return ResultModel.fail("arg" + i + " 不是数字");
+                }
+            }
+        }
         mapper.insert(formula);
+        formulaService.putFormula(formula);
         return ResultModel.success();
     }
 
@@ -61,6 +73,8 @@ public class DefineFormulaController {
     @PostMapping("/updateByIdAndType")
     public ResultModel<?> updateByIdAndType(@RequestBody @Valid DefineFormula formula) {
         mapper.updateById(formula);
+        formulaService.putFormula(formula);
+        formulaService.clearFormula(formula.getId());
         return ResultModel.success();
     }
 
@@ -69,6 +83,7 @@ public class DefineFormulaController {
     public ResultModel<?> deleteById(@RequestBody DefineFormula formula) {
         mapper.deleteById(formula.getId());
         argMapper.deleteByFormulaId(formula.getId());
+        formulaService.clearFormula(formula.getId());
         return ResultModel.success();
     }
 
