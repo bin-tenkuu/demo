@@ -391,7 +391,9 @@ public class FormulaService implements InitializingBean {
                 var outKey = formulaArg.getOutKey();
                 // 可能会有部分测点未定义，但是有其他公式依赖
                 task.cache.putValue(outKey, value);
-                setByTime(outKey, timeType, time, value, 1);
+                if (task.cache.saveData) {
+                    setByTime(outKey, timeType, time, value, 1);
+                }
                 sb.append("return ").append(outKey).append(" = ").append(value).append("\n");
             } else {
                 task.setResult(false);
@@ -428,7 +430,7 @@ public class FormulaService implements InitializingBean {
                     // 可能会有部分测点未定义，但是有其他公式输出
                     value = task.cache.getValue(inKey);
                     if (value == null) {
-                        // 运行全部公式时所有 inKey 都在 cache 里，单独运行公式时在这里获取
+                        // 运行全部公式时所有 inKey 都在 cache 里，其他情况运行公式时在这里获取
                         var measValue = getByTime(inKey, timeType, time);
                         // Lua 中依次对应 arg0 ~ argN
                         value = measValue.getValue();
