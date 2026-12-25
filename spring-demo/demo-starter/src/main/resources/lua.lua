@@ -46,7 +46,7 @@ end
 measOut = '10001_0001'
 ---@type string 当公式有 argN 参数时，脚本里会有对应的原始值
 arg0 = '10001_0001'
----@type number 当公式的 typeN = 0|2 时，脚本里会自动读取对应的值/转换对应的值，否则不存在这个变量
+---@type number|nil 当公式的 typeN = 0|2 时，脚本里会自动读取对应的值/转换对应的值，否则为nil
 value0 = 0.0
 ---@return 当脚本有且只有一个返回值时，且返回值类型为 number 时，值会自动写入 outKey
 return 0.0

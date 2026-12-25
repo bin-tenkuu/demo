@@ -14,6 +14,6 @@ import java.time.LocalDateTime;
 public class TimedMeasValue {
     private LocalDateTime time;
     private String id;
-    private double value;
+    private Double value;
     private int quality;
 }

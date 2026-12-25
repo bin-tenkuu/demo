@@ -48,6 +48,9 @@ public class DefineMeasController {
     @PostMapping("/update")
     public ResultModel<?> update(@RequestBody @Valid DefineMeas meas) {
         var old = mapper.selectById(meas.getId());
+        if (old == null) {
+            return ResultModel.fail("id 未找到");
+        }
         formulaService.clearMeas(old);
         mapper.updateById(meas);
         formulaService.putMeas(meas);

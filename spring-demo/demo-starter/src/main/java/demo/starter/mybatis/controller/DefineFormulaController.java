@@ -1,6 +1,7 @@
 package demo.starter.mybatis.controller;
 
 import demo.core.enums.TimeType;
+import demo.core.exception.ResultException;
 import demo.core.model.ResultModel;
 import demo.starter.mybatis.entity.DefineFormula;
 import demo.starter.mybatis.entity.DefineFormulaArg;
@@ -11,6 +12,7 @@ import demo.starter.mybatis.model.FormulaGraph;
 import demo.starter.mybatis.query.DefineFormulaQuery;
 import demo.starter.mybatis.service.FormulaService;
 import demo.starter.mybatis.service.lua.LuaCache;
+import demo.starter.mybatis.service.lua.LuaFormulaParam;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -53,17 +55,7 @@ public class DefineFormulaController {
     @Operation(summary = "公式-新增")
     @PostMapping("/insert")
     public ResultModel<?> insert(@RequestBody @Valid DefineFormula formula) {
-        int argCount = formula.getArgCount();
-        for (var i = 0; i < argCount; i++) {
-            if (formula.getType(i) == DefineFormula.TYPE_NUMBER) {
-                var arg = formula.getArg(i);
-                try {
-                    Double.valueOf(arg);
-                } catch (NumberFormatException e) {
-                    return ResultModel.fail("arg" + i + " 不是数字");
-                }
-            }
-        }
+        checkFormula(formula);
         mapper.insert(formula);
         formulaService.putFormula(formula);
         return ResultModel.success();
@@ -72,10 +64,24 @@ public class DefineFormulaController {
     @Operation(summary = "公式-修改")
     @PostMapping("/updateByIdAndType")
     public ResultModel<?> updateByIdAndType(@RequestBody @Valid DefineFormula formula) {
+        checkFormula(formula);
         mapper.updateById(formula);
         formulaService.putFormula(formula);
-        formulaService.clearFormula(formula.getId());
         return ResultModel.success();
+    }
+
+    private void checkFormula(DefineFormula formula) {
+        int argCount = formula.getArgCount();
+        for (var i = 0; i < argCount; i++) {
+            if (formula.getType(i) == DefineFormula.TYPE_NUMBER) {
+                var arg = formula.getArg(i);
+                try {
+                    Double.valueOf(arg);
+                } catch (NumberFormatException e) {
+                    throw new ResultException("arg" + i + " 不是数字");
+                }
+            }
+        }
     }
 
     @Operation(summary = "公式-删除")
@@ -99,10 +105,10 @@ public class DefineFormulaController {
 
     @Operation(summary = "公式-运行全部一次")
     @PostMapping("/run")
-    public ResultModel<LuaCache> run(@RequestBody DefineFormulaArgRun argRun) {
-        var timeType = argRun.getTimeType();
-        var curr = timeType.truncatedTo(argRun.getTime());
-        var cache = formulaService.runLuaAll(curr, timeType);
+    public ResultModel<LuaCache> run(@RequestBody LuaFormulaParam param) {
+        var timeType = param.getTimeType();
+        param.setTime(timeType.truncatedTo(param.getTime()));
+        var cache = formulaService.runLuaParam(param);
         return ResultModel.success(cache);
     }
 

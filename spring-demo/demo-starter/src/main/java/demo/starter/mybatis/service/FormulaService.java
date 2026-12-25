@@ -13,7 +13,9 @@ import demo.starter.mybatis.mapper.DefineMeasMapper;
 import demo.starter.mybatis.model.FormulaGraph;
 import demo.starter.mybatis.service.lua.LuaCache;
 import demo.starter.mybatis.service.lua.LuaContext;
+import demo.starter.mybatis.service.lua.LuaFormulaParam;
 import demo.starter.util.LuaUtil;
+import demo.starter.util.SortedLongSet;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
@@ -205,85 +207,13 @@ public class FormulaService implements InitializingBean {
                 || meas.getHistoryValueName() == null
                 || meas.getHistoryTimeName() == null
         ) {
+            // 有点点没有配置历史表，就可以当作辅助点来用
             return;
         }
-        measMapper.insertTimedMeasValueSql(meas, time);
-        measMapper.updateTimedMeasValueSql(meas, time, value, quality);
-    }
-
-    public LuaCache runLuaAll(LocalDateTime time, TimeType timeType) {
-        var cache = new LuaCache(true);
-        var sb = cache.log;
-        var futureMap = new HashMap<Long, CompletableFuture<?>>();
-        var taskMap = new HashMap<Long, LuaContext>();
-        var runTasks = new ArrayList<LuaContext>();
-        // 同一个测试只会有一个公式产出，由配置时保证没有重复的 outKey
-        var inKeyMap = new HashMap<String, Set<LuaContext>>();
-        try {
-            var formulaArgs = formulaArgMapper.listByKey(null, timeType, null);
-
-            for (var formulaArg : formulaArgs) {
-                var formula = formulaCache.get(formulaArg.getFormulaId());
-                var task = handleArg(formula, formulaArg, cache);
-                if (task == null) {
-                    continue;
-                }
-                for (var inKey : task.inKeys) {
-                    inKeyMap.computeIfAbsent(inKey, k -> new HashSet<>()).add(task);
-                }
-                var argId = task.formulaArg.getId();
-                taskMap.put(argId, task);
-                if (task.inKeys.isEmpty()) {
-                    // 输入已经准备好的公式
-                    runTasks.add(task);
-                }
-            }
-            var queue = new LinkedBlockingQueue<Long>();
-            for (var task : runTasks) {
-                runTask(time, task, futureMap, queue);
-            }
-            while (!futureMap.isEmpty()) {
-                var argId = queue.take();
-                var runTask = taskMap.remove(argId);
-                var formulaArg = runTask.formulaArg;
-                String message = waitFuture(futureMap.remove(argId));
-                sb.append(runTask.sb);
-                var outKey = formulaArg.getOutKey();
-                var taskSet = inKeyMap.remove(outKey);
-                if (message != null) {
-                    // 运行出错时取消后续公式的运行，对应的 task.inKeys 永远不为空
-                    sb.append(message);
-                    continue;
-                }
-                if (!runTask.isRunning()) {
-                    // false 表示运行不成功，所以没有结果
-                    continue;
-                }
-                if (taskSet == null || taskSet.isEmpty()) {
-                    continue;
-                }
-                for (var task : taskSet) {
-                    var inKeys = task.inKeys;
-                    inKeys.remove(outKey);
-                    if (inKeys.isEmpty()) {
-                        runTask(time, task, futureMap, queue);
-                    }
-                }
-            }
-            // 输入输出成环时 || 输入测点没有对应输出时
-            for (var task : taskMap.values()) {
-                var id = task.formula.getId();
-                var outKey = task.formulaArg.getOutKey();
-                sb.append("跳过计算：").append(id).append("-").append(outKey).append("\n");
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            log.warn("运行中止", e);
-            for (var value : taskMap.values()) {
-                value.setResult(false);
-            }
-        }
-        return cache;
+        Threads.execute(() -> {
+            measMapper.insertTimedMeasValueSql(meas, time);
+            measMapper.updateTimedMeasValueSql(meas, time, value, quality);
+        });
     }
 
     public LuaCache runLuaOne(LocalDateTime time, Long argId) {
@@ -297,13 +227,10 @@ public class FormulaService implements InitializingBean {
             return cache;
         }
         var queue = new LinkedBlockingQueue<Long>();
-        runTask(time, task, futureMap, queue);
+        runTask(time, task, futureMap, queue, null);
         try {
-            String message = waitFuture(futureMap.remove(argId));
+            waitFuture(futureMap.remove(argId));
             sb.append(task.sb);
-            if (message != null) {
-                sb.append(message);
-            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             log.warn("运行中止", e);
@@ -311,21 +238,101 @@ public class FormulaService implements InitializingBean {
         return cache;
     }
 
-    @Nullable
-    private String waitFuture(Future<?> future) throws InterruptedException {
+    public LuaCache runLuaParam(LuaFormulaParam param) {
+        var time = param.getTime();
+        var timeType = param.getTimeType();
+        var saveData = param.isSaveData();
+        var skipFormulas = new SortedLongSet(param.getSkipFormulaIds());
+        var cache = new LuaCache(saveData);
+        var taskMap = new HashMap<Long, LuaContext>();
+        var runTasks = new ArrayList<LuaContext>();
+        // 同一个测试只会有一个公式产出，由配置时保证没有重复的 outKey
+        var inKeyMap = new HashMap<String, Set<LuaContext>>();
+
+        var formulaArgs = formulaArgMapper.listByKey(null, timeType, null);
+
+        for (var formulaArg1 : formulaArgs) {
+            var formula = formulaCache.get(formulaArg1.getFormulaId());
+            var task1 = handleArg(formula, formulaArg1, cache);
+            if (task1 == null) {
+                continue;
+            }
+            for (var inKey : task1.inKeys) {
+                inKeyMap.computeIfAbsent(inKey, k -> new HashSet<>()).add(task1);
+            }
+            var argId1 = task1.formulaArg.getId();
+            taskMap.put(argId1, task1);
+            if (task1.inKeys.isEmpty()) {
+                // 输入已经准备好的公式
+                runTasks.add(task1);
+            }
+        }
+        var futureMap = new HashMap<Long, CompletableFuture<?>>();
+        var queue = new LinkedBlockingQueue<Long>();
+        for (var task : runTasks) {
+            runTask(time, task, futureMap, queue, skipFormulas);
+        }
+        try {
+            var log = cache.log;
+            while (!futureMap.isEmpty()) {
+                var argId = queue.take();
+                var runTask = taskMap.remove(argId);
+                var formulaArg = runTask.formulaArg;
+                waitFuture(futureMap.remove(argId));
+                if (!skipFormulas.contains(formulaArg.getFormulaId())) {
+                    log.append(runTask.sb);
+                }
+                var outKey = formulaArg.getOutKey();
+                var taskSet = inKeyMap.remove(outKey);
+                if (!runTask.isRunning()) {
+                    // false 表示运行不成功，所以没有结果
+                    continue;
+                }
+                if (taskSet == null || taskSet.isEmpty()) {
+                    continue;
+                }
+                for (var task : taskSet) {
+                    var inKeys = task.inKeys;
+                    inKeys.remove(outKey);
+                    if (inKeys.isEmpty()) {
+                        runTask(time, task, futureMap, queue, skipFormulas);
+                    }
+                }
+            }
+            // 输入输出成环时 || 输入测点没有对应输出时
+            for (var task : taskMap.values()) {
+                var id = task.formula.getId();
+                var outKey = task.formulaArg.getOutKey();
+                cache.log.append("跳过计算：").append(id).append("-").append(outKey).append("\n");
+            }
+            if (saveData) {
+                Threads.waitList(cache.waitList);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("运行中止", e);
+            for (var value : taskMap.values()) {
+                value.setResult(false);
+            }
+        }
+        return cache;
+    }
+
+    private void waitFuture(Future<?> future) throws InterruptedException {
         try {
             future.get();
-            return null;
-        } catch (ExecutionException e) {
-            var cause = e.getCause();
-            log.warn("lua 运行出错", cause);
-            return "运行出错：" + cause.getMessage() + "\n";
+        } catch (ExecutionException ignored) {
         }
     }
 
     private void runTask(LocalDateTime time, LuaContext task,
-            Map<Long, CompletableFuture<?>> futureMap, Queue<Long> queue) {
+            Map<Long, CompletableFuture<?>> futureMap, Queue<Long> queue, @Nullable SortedLongSet skipFormulas) {
         var argId = task.formulaArg.getId();
+        if (skipFormulas != null && skipFormulas.contains(argId)) {
+            queue.add(argId);
+            futureMap.put(argId, CompletableFuture.completedFuture(null));
+            return;
+        }
         var future = Threads.runAsync(() -> runLua(task, time))
                 .orTimeout(10, TimeUnit.SECONDS)
                 .whenComplete((r, e) -> {
@@ -396,7 +403,8 @@ public class FormulaService implements InitializingBean {
                 // 可能会有部分测点未定义，但是有其他公式依赖
                 task.cache.putValue(outKey, value);
                 if (task.cache.saveData) {
-                    setByTime(outKey, timeType, time, value, 1);
+                    var future = Threads.submit(() -> setByTime(outKey, timeType, time, value, 1));
+                    task.cache.waitList.add(future);
                 }
                 sb.append("return ").append(outKey).append(" = ").append(value).append("\n");
             } else {
@@ -443,10 +451,8 @@ public class FormulaService implements InitializingBean {
                 case DefineFormula.TYPE_NUMBER -> value = Double.valueOf(inKey);
                 default -> value = null;
             }
-            if (value != null) {
-                LuaUtil.set(L, valueN, value);
-                sb.append("; ").append(valueN).append(" = ").append(value);
-            }
+            LuaUtil.set(L, valueN, value);
+            sb.append("; ").append(valueN).append(" = ").append(value);
             sb.append("\n");
         }
     }

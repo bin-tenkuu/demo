@@ -4,6 +4,7 @@ import demo.starter.mybatis.entity.DefineFormula;
 import demo.starter.mybatis.entity.DefineFormulaArg;
 import demo.starter.mybatis.service.FormulaService;
 import lombok.Getter;
+import lombok.extern.slf4j.Slf4j;
 import party.iroiro.luajava.Lua;
 import party.iroiro.luajava.LuaException;
 import party.iroiro.luajava.value.LuaValue;
@@ -15,6 +16,7 @@ import java.util.Set;
  * @author bin
  * @since 2026/12/20
  */
+@Slf4j
 public final class LuaContext {
     public final DefineFormula formula;
     public final DefineFormulaArg formulaArg;
@@ -52,7 +54,8 @@ public final class LuaContext {
             return L.get().call();
         } catch (LuaException e) {
             setResult(false);
-            sb.append("lua脚本运行出错：").append(e.getMessage());
+            sb.append("lua脚本运行出错：\n").append(e.getMessage()).append("\n");
+            log.warn("lua脚本运行出错", e);
             throw new RuntimeException("lua脚本运行出错", e);
         }
     }

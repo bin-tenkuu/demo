@@ -1,6 +1,7 @@
 <script setup>
-import {computed, onMounted, ref} from 'vue'
+import {computed, onMounted, onUnmounted, reactive, ref} from 'vue'
 import {useRouter} from 'vue-router'
+import RunAllModal from '../components/RunAllModal.vue'
 
 const router = useRouter()
 
@@ -21,17 +22,105 @@ const error = ref('')
 const scale = ref(1)
 const selectedId = ref('')
 const timeType = ref('day')
-const runLoading = ref(false)
-const runError = ref('')
+const showRunModal = ref(false)
 const runValues = ref({})
 const runResults = ref({})
+const excludedFormulaIds = ref([])
+const excludedArgIdsByFormula = reactive(new Map())
+const contextMenu = ref({visible: false, x: 0, y: 0, node: null})
+
+function isExcluded(formulaId) {
+  return excludedFormulaIds.value.includes(String(formulaId))
+}
+
+const skipFormulaIds = computed(() => {
+  const ids = new Set()
+  for (const argIds of excludedArgIdsByFormula.values()) {
+    for (const id of argIds) ids.add(id)
+  }
+  return [...ids]
+})
+
+const visibleNodes = computed(() => nodes.value.filter((n) => !isExcluded(n.formulaId)))
+
+function syncExcludedArgIds() {
+  for (const key of excludedFormulaIds.value) {
+    const argIds = excludedArgIdsByFormula.get(key) ?? new Set()
+    for (const node of nodes.value) {
+      if (String(node.formulaId) === key && node.argId != null) {
+        argIds.add(Number(node.argId))
+      }
+    }
+    excludedArgIdsByFormula.set(key, argIds)
+  }
+}
+
+function excludedLabel(key) {
+  const node = nodes.value.find((n) => String(n.formulaId) === key)
+  return node ? `${truncate(node.description, 14)} #${key}` : `公式 #${key}`
+}
+
+function restoreFormula(key) {
+  excludedFormulaIds.value = excludedFormulaIds.value.filter((id) => id !== key)
+  excludedArgIdsByFormula.delete(key)
+  closeContextMenu()
+}
+
+function restoreAll() {
+  excludedFormulaIds.value = []
+  excludedArgIdsByFormula.clear()
+  closeContextMenu()
+}
+
+function toggleExcludeFormula(node) {
+  if (!node) return
+  const key = String(node.formulaId)
+  if (isExcluded(key)) {
+    restoreFormula(key)
+    return
+  }
+  syncExcludedArgIds()
+  const argIds = excludedArgIdsByFormula.get(key) ?? new Set()
+  for (const n of nodes.value) {
+    if (String(n.formulaId) === key && n.argId != null) {
+      argIds.add(Number(n.argId))
+    }
+  }
+  excludedArgIdsByFormula.set(key, argIds)
+  if (!excludedFormulaIds.value.includes(key)) {
+    excludedFormulaIds.value = [...excludedFormulaIds.value, key]
+  }
+  if (selectedNode.value && String(selectedNode.value.formulaId) === key) {
+    selectedId.value = ''
+  }
+  closeContextMenu()
+}
+
+function openContextMenu(event, node) {
+  contextMenu.value = {
+    visible: true,
+    x: Math.min(event.clientX, window.innerWidth - 200),
+    y: Math.min(event.clientY, window.innerHeight - 100),
+    node,
+  }
+}
+
+function closeContextMenu() {
+  if (contextMenu.value.visible) {
+    contextMenu.value = {visible: false, x: 0, y: 0, node: null}
+  }
+}
+
+function onKeydown(event) {
+  if (event.key === 'Escape') closeContextMenu()
+}
 
 async function load() {
   loading.value = true
   error.value = ''
-  runError.value = ''
   runValues.value = {}
   runResults.value = {}
+  closeContextMenu()
   try {
     const res = await fetch(`/api/DefineFormula/graph?timeType=${encodeURIComponent(timeType.value)}`)
     const body = await res.json()
@@ -39,7 +128,8 @@ async function load() {
     if (body?.code !== undefined && body.code !== 200) throw new Error(body.message || '请求失败')
     nodes.value = body?.data?.nodes ?? []
     edges.value = body?.data?.edges ?? []
-    if (selectedId.value && !nodes.value.some((n) => n.id === selectedId.value)) {
+    syncExcludedArgIds()
+    if (selectedId.value && !visibleNodes.value.some((n) => n.id === selectedId.value)) {
       selectedId.value = ''
     }
   } catch (e) {
@@ -49,47 +139,13 @@ async function load() {
   }
 }
 
-function pad2(n) {
-  return String(n).padStart(2, '0')
+function openRunAll() {
+  showRunModal.value = true
 }
 
-function toInputTime(date) {
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
-}
-
-function defaultTime(type) {
-  const start = new Date()
-  if (type === 'year') start.setFullYear(start.getFullYear() - 1)
-  else if (type === 'month') start.setMonth(start.getMonth() - 1)
-  else if (type === 'day') start.setDate(start.getDate() - 1)
-  else start.setHours(start.getHours() - 1)
-  return toInputTime(start)
-}
-
-async function runAll() {
-  runLoading.value = true
-  runError.value = ''
-  try {
-    const res = await fetch('/api/DefineFormula/run', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        timeType: timeType.value,
-        time: defaultTime(timeType.value),
-      }),
-    })
-    const body = await res.json()
-    if (!res.ok) throw new Error(body?.message || `请求失败 (${res.status})`)
-    if (body?.code !== undefined && body.code !== 200) throw new Error(body.message || '请求失败')
-    runValues.value = body?.data?.valueCache ?? {}
-    runResults.value = body?.data?.resultCache ?? {}
-  } catch (e) {
-    runValues.value = {}
-    runResults.value = {}
-    runError.value = e.message
-  } finally {
-    runLoading.value = false
-  }
+function onRunDone(data) {
+  runValues.value = data?.valueCache ?? {}
+  runResults.value = data?.resultCache ?? {}
 }
 
 function hasValue(key) {
@@ -131,10 +187,15 @@ function outputPortY(node) {
   return node.y + HEADER_H + (node.h - HEADER_H) / 2
 }
 
+const layoutEdges = computed(() => {
+  const visibleIds = new Set(visibleNodes.value.map((n) => n.id))
+  return edges.value.filter((e) => visibleIds.has(e.from) && visibleIds.has(e.to))
+})
+
 const layout = computed(() => {
-  const nodeMap = new Map(nodes.value.map((n) => [n.id, n]))
+  const nodeMap = new Map(visibleNodes.value.map((n) => [n.id, n]))
   const incoming = new Map()
-  for (const edge of edges.value) {
+  for (const edge of layoutEdges.value) {
     if (!nodeMap.has(edge.from) || !nodeMap.has(edge.to)) continue
     if (!incoming.has(edge.to)) incoming.set(edge.to, [])
     incoming.get(edge.to).push(edge)
@@ -155,10 +216,10 @@ const layout = computed(() => {
     layerMemo.set(id, layer)
     return layer
   }
-  for (const node of nodes.value) getLayer(node.id, new Set())
+  for (const node of visibleNodes.value) getLayer(node.id, new Set())
 
   const columns = new Map()
-  for (const node of nodes.value) {
+  for (const node of visibleNodes.value) {
     const layer = layerMemo.get(node.id) ?? 0
     if (!columns.has(layer)) columns.set(layer, [])
     columns.get(layer).push(node)
@@ -207,11 +268,11 @@ const layout = computed(() => {
   const width = PAD * 2 + (maxLayer + 1) * NODE_W + maxLayer * COL_GAP
   const height = Math.max(maxBottom + PAD, PAD * 2 + 60)
 
-  const positionedNodes = nodes.value.map((node) => ({...node, ...positions.get(node.id)}))
+  const positionedNodes = visibleNodes.value.map((node) => ({...node, ...positions.get(node.id)}))
   const posMap = new Map(positionedNodes.map((n) => [n.id, n]))
 
   const routedEdges = []
-  edges.value.forEach((edge, edgeIndex) => {
+  layoutEdges.value.forEach((edge, edgeIndex) => {
     const from = posMap.get(edge.from)
     const to = posMap.get(edge.to)
     if (!from || !to) return
@@ -230,7 +291,7 @@ const layout = computed(() => {
   return {nodes: positionedNodes, edges: routedEdges, width, height}
 })
 
-const selectedNode = computed(() => nodes.value.find((n) => n.id === selectedId.value) ?? null)
+const selectedNode = computed(() => visibleNodes.value.find((n) => n.id === selectedId.value) ?? null)
 
 const highlighted = computed(() => {
   if (!selectedId.value) return null
@@ -275,7 +336,16 @@ function backToDefine() {
   router.push({ name: 'formula-define' })
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  window.addEventListener('click', closeContextMenu)
+  window.addEventListener('keydown', onKeydown)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('click', closeContextMenu)
+  window.removeEventListener('keydown', onKeydown)
+})
 </script>
 
 <template>
@@ -292,22 +362,28 @@ onMounted(load)
           <option v-for="type in timeTypes" :key="type" :value="type">{{ type }}</option>
         </select>
       </label>
-      <button :disabled="loading || runLoading" @click="load">刷新</button>
-      <button :disabled="loading || runLoading || nodes.length === 0" @click="runAll">
-        {{ runLoading ? '运行中...' : '运行全部' }}
-      </button>
+      <button :disabled="loading" @click="load">刷新</button>
+      <button :disabled="loading || visibleNodes.length === 0" @click="openRunAll">运行全部</button>
       <button :disabled="scale <= 0.4" @click="zoom(-0.1)">缩小</button>
       <button :disabled="scale >= 2" @click="zoom(0.1)">放大</button>
       <button @click="resetZoom">重置缩放</button>
       <span class="muted">当前缩放 {{ Math.round(scale * 100) }}%</span>
-      <span class="muted">共 {{ nodes.length }} 个公式节点，{{ edges.length }} 条连线</span>
+      <span class="muted">共 {{ visibleNodes.length }} 个公式节点，{{ layoutEdges.length }} 条连线</span>
+    </div>
+    <div v-if="excludedFormulaIds.length" class="toolbar excluded-bar">
+      <span class="muted">已排除公式（右键公式框可排除同类公式）：</span>
+      <span v-for="key in excludedFormulaIds" :key="key" class="excluded-chip">
+        {{ excludedLabel(key) }}
+        <button class="chip-close" :title="'恢复 ' + excludedLabel(key)" @click="restoreFormula(key)">×</button>
+      </span>
+      <button @click="restoreAll">全部恢复</button>
     </div>
 
     <p v-if="error" class="error">{{ error }}</p>
-    <p v-if="runError" class="error">{{ runError }}</p>
     <p v-if="loading" class="muted">加载中...</p>
 
     <div v-else-if="nodes.length === 0" class="muted">暂无公式参数绑定数据</div>
+    <div v-else-if="visibleNodes.length === 0" class="muted">所有公式已排除，请恢复后再查看或运行</div>
 
     <div v-else class="graph-layout">
       <div class="graph-scroll">
@@ -367,6 +443,7 @@ onMounted(load)
               'run-fail': runResult(node) === false,
             }"
             :opacity="isNodeActive(node.id) ? 1 : 0.25"
+            @contextmenu.prevent="openContextMenu($event, node)"
             @click="selectNode(node)"
           >
             <title>{{ node.description }}（公式 #{{ node.formulaId }}）</title>
@@ -486,6 +563,27 @@ onMounted(load)
         <button @click="selectedId = ''">取消选中</button>
       </aside>
     </div>
+    <div
+      v-if="contextMenu.visible"
+      class="context-menu"
+      :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
+      @click.stop
+      @contextmenu.prevent
+    >
+      <div class="context-menu-title">
+        {{ truncate(contextMenu.node?.description, 18) }} #{{ contextMenu.node?.formulaId }}
+      </div>
+      <button @click="toggleExcludeFormula(contextMenu.node)">
+        {{ isExcluded(contextMenu.node?.formulaId) ? '取消排除同类公式' : '排除同类公式' }}
+      </button>
+    </div>
+    <RunAllModal
+      :visible="showRunModal"
+      :initial-time-type="timeType"
+      :skip-formula-ids="skipFormulaIds"
+      @close="showRunModal = false"
+      @done="onRunDone"
+    />
   </div>
 </template>
 
@@ -495,6 +593,62 @@ onMounted(load)
   flex-direction: column;
   height: calc(100vh - 105px);
   margin-bottom: 0;
+}
+
+.excluded-bar {
+  gap: 8px;
+}
+
+.excluded-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid #fecaca;
+  border-radius: 999px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 12px;
+}
+
+.chip-close {
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: #b91c1c;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.chip-close:hover:not(:disabled) {
+  background: transparent;
+  color: #dc2626;
+}
+
+.context-menu {
+  position: fixed;
+  z-index: 200;
+  min-width: 180px;
+  padding: 6px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+}
+
+.context-menu-title {
+  padding: 4px 8px 8px;
+  color: #6b7280;
+  font-size: 12px;
+  border-bottom: 1px solid #f3f4f6;
+  margin-bottom: 6px;
+}
+
+.context-menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: none;
 }
 
 .graph-layout {
